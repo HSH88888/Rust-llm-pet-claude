@@ -28,6 +28,7 @@ public final class JniSmoke {
         System.out.println("version: " + version);
         contains(version, "\"ok\":true", "nativeVersion ok");
         String scene = NativePet.nativeScene();
+        contains(scene, "번쩍 충전소", "nativeScene 충전소");
         contains(scene, "\"layout\":{", "nativeScene 마을 배치");
         contains(scene, "달콤 카페", "nativeScene 상가 5곳");
         contains(scene, "\"chest\":{\"w\":9", "nativeScene 가슴 LED 표");
@@ -121,6 +122,9 @@ public final class JniSmoke {
         contains(NativePet.nativeWorldTick(serviceHandle, 8f), "\"ok\":true", "서비스 핸들 틱");
         NativePet.nativeClose(serviceHandle);
 
+        String visited = NativePet.nativeWorldVisit(h, 2);
+        contains(visited, "\"selected\":2", "nativeWorldVisit 고르기");
+        contains(visited, "손님을 맞으러", "nativeWorldVisit 집으로 부르기");
         String picked = NativePet.nativeWorldSelect(h, 4);
         contains(picked, "\"selected\":4", "펫 선택");
         ok(NativePet.nativeWorldSave(h), "월드 저장");

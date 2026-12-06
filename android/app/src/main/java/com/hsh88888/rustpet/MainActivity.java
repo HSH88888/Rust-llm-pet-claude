@@ -181,6 +181,14 @@ public class MainActivity extends android.app.Activity implements RecognitionLis
             updateInfo();
         });
         petView.setOnFullscreen(this::toggleFullscreen);
+        petView.setOnVisit(index -> {
+            if (handle != 0) {
+                String json = NativePet.nativeWorldVisit(handle, index);
+                world = WorldSnapshot.parse(json);
+                petView.setWorld(json, world, true);
+            }
+            updateInfo();
+        });
         LinearLayout.LayoutParams petLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
         petLp.topMargin = dp(6);

@@ -38,6 +38,10 @@ public class Pet3DView extends FrameLayout {
         void onToggle();
     }
 
+    public interface OnVisit {
+        void onVisit(int petIndex);
+    }
+
     private static final String TAG = "Pet3D";
     private static final String PAGE = "file:///android_asset/pet3d.html";
 
@@ -51,6 +55,7 @@ public class Pet3DView extends FrameLayout {
     private WorldSnapshot world;
     private OnPetTap tapListener;
     private OnFullscreen fullscreenListener;
+    private OnVisit visitListener;
     private final GradientDrawable frame;
     private final float corner;
     private int selected = 0;
@@ -129,6 +134,10 @@ public class Pet3DView extends FrameLayout {
 
     public void setOnFullscreen(OnFullscreen listener) {
         this.fullscreenListener = listener;
+    }
+
+    public void setOnVisit(OnVisit listener) {
+        this.visitListener = listener;
     }
 
     /** 전체 화면이면 모서리를 펴고, 화면 안 버튼 모양을 바꾼다. */
@@ -284,6 +293,18 @@ public class Pet3DView extends FrameLayout {
                 public void run() {
                     selected = index;
                     if (tapListener != null) tapListener.onPetTap(index);
+                }
+            });
+        }
+
+        /** 집 안 보기를 열었다 — 그 집 주인을 집으로 부른다. */
+        @JavascriptInterface
+        public void visitHouse(final int index) {
+            ui.post(new Runnable() {
+                @Override
+                public void run() {
+                    selected = index;
+                    if (visitListener != null) visitListener.onVisit(index);
                 }
             });
         }

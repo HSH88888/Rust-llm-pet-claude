@@ -104,7 +104,7 @@ fn no_network_or_platform_hacks_in_source() {
 
 #[test]
 fn version_and_shape_are_reported() {
-    assert_eq!(rust_pet::VERSION, "1.4.0");
+    assert_eq!(rust_pet::VERSION, "1.4.1");
     assert_eq!(rust_pet::states::states().len(), 120);
     assert_eq!(rust_pet::states::EMOTION_COUNT, 30);
     assert_eq!(rust_pet::brain::INPUT_DIM, 656);

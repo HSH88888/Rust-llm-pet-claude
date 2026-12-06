@@ -63,6 +63,8 @@ pub const FURNITURE: [(&str, &str, i64); 6] = [
 pub const FOODS: [(&str, i64, f32); 3] = [("김밥", 8_000, 0.18), ("도시락", 12_000, 0.24), ("과일 바구니", 15_000, 0.3)];
 /// 카페 메뉴 — (이름, 값).
 pub const DRINKS: [(&str, i64); 3] = [("아이스티", 5_000), ("초코라떼", 7_000), ("딸기 케이크", 9_000)];
+/// 충전소 배터리 충전 한 번 값(가득 찰 때까지).
+pub const CHARGE_PRICE: i64 = 6_000;
 
 // ---------------------------------------------------------------- 지갑
 
@@ -517,6 +519,8 @@ pub enum Purchase {
     Furniture(u8),
     Food(u8),
     Drink(u8),
+    /// 충전소에서 배터리를 가득 채운다
+    Charge,
 }
 
 impl Purchase {
@@ -527,6 +531,7 @@ impl Purchase {
             Purchase::Furniture(f) => FURNITURE[(f as usize).min(FURNITURE.len() - 1)].0,
             Purchase::Food(f) => FOODS[(f as usize).min(FOODS.len() - 1)].0,
             Purchase::Drink(d) => DRINKS[(d as usize).min(DRINKS.len() - 1)].0,
+            Purchase::Charge => "배터리 충전",
         }
     }
 
@@ -537,10 +542,11 @@ impl Purchase {
             Purchase::Furniture(f) => FURNITURE[(f as usize).min(FURNITURE.len() - 1)].2,
             Purchase::Food(f) => FOODS[(f as usize).min(FOODS.len() - 1)].1,
             Purchase::Drink(d) => DRINKS[(d as usize).min(DRINKS.len() - 1)].1,
+            Purchase::Charge => CHARGE_PRICE,
         }
     }
 
-    /// 파는 가게(layout::SHOPS 의 id) — 장비 0 · 건축 1 · 가구 2 · 마트 3 · 카페 4.
+    /// 파는 가게(layout::SHOPS 의 id) — 장비 0 · 건축 1 · 가구 2 · 마트 3 · 카페 4 · 충전소 5.
     pub fn shop(self) -> usize {
         match self {
             Purchase::Gear(_) => 0,
@@ -548,6 +554,7 @@ impl Purchase {
             Purchase::Furniture(_) => 2,
             Purchase::Food(_) => 3,
             Purchase::Drink(_) => 4,
+            Purchase::Charge => 5,
         }
     }
 
@@ -557,7 +564,7 @@ impl Purchase {
             Purchase::Gear(g) => w.gear = g.min(3),
             Purchase::House(h) => w.house = h.clamp(1, 4),
             Purchase::Furniture(f) => w.furniture |= 1 << (f as usize).min(FURNITURE.len() - 1),
-            Purchase::Food(_) | Purchase::Drink(_) => {}
+            Purchase::Food(_) | Purchase::Drink(_) | Purchase::Charge => {}
         }
     }
 
@@ -608,6 +615,56 @@ pub fn plan_snack(w: &Wallet, energy: f32) -> Option<Purchase> {
 pub fn plan_drink(w: &Wallet, id: usize) -> Option<Purchase> {
     let p = Purchase::Drink((id % DRINKS.len()) as u8);
     (w.money - p.price() >= RESERVE / 4).then_some(p)
+}
+
+/// 지쳤을 때 어떻게 기운을 되찾을까 — 집에서 쉬기 · 마트에서 먹기 · 충전소에서 충전.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Recover {
+    Home,
+    Food,
+    Charge,
+}
+
+impl Recover {
+    pub fn label(self) -> &'static str {
+        match self {
+            Recover::Home => "집에서 쉬기",
+            Recover::Food => "마트에서 먹기",
+            Recover::Charge => "충전소에서 충전",
+        }
+    }
+}
+
+/// 회복 방법 고르기 — 성격·가진 침대·잔고·거리(집까지 `d_home`, 상가까지 `d_shop`)로 점수를 매긴다.
+/// `noise` 는 방법마다 0..1 난수 세 개.
+pub fn plan_recovery(w: &Wallet, key: &str, d_home: f32, d_shop: f32, noise: [f32; 3]) -> Recover {
+    let near = |d: f32| 1.0 / (1.0 + d / 18.0);
+    let mut home = 1.0 + if w.has(0) { 0.6 } else { 0.0 };
+    let mut food = 0.75;
+    let mut charge = 0.85;
+    match key {
+        "sleepy" | "easygoing" => home += 0.7,
+        "hungry" => food += 1.1,
+        "lively" | "curious" | "strict" | "mischief" => charge += 0.5,
+        "caring" | "affectionate" => food += 0.3,
+        _ => {}
+    }
+    home *= near(d_home) * (0.75 + 0.5 * noise[0]);
+    food *= near(d_shop) * (0.75 + 0.5 * noise[1]);
+    charge *= near(d_shop) * (0.75 + 0.5 * noise[2]);
+    if w.money - FOODS[2].1 < RESERVE / 4 {
+        food = 0.0;
+    }
+    if w.money - CHARGE_PRICE < RESERVE / 4 {
+        charge = 0.0;
+    }
+    if home >= food && home >= charge {
+        Recover::Home
+    } else if food >= charge {
+        Recover::Food
+    } else {
+        Recover::Charge
+    }
 }
 
 /// 잔고가 바닥에 가까워 알바가 필요한가.
@@ -978,11 +1035,11 @@ mod tests {
     }
 
     #[test]
-    fn a_lap_takes_about_half_a_minute() {
+    fn a_lap_takes_fifteen_to_thirty_seconds() {
         for (spd, gear, energy) in [(0.2, 0, 0.3), (0.85, 3, 1.0), (0.5, 1, 0.7)] {
             let v = race_speed(spd, gear, energy);
             let lap = LAP_LENGTH / v;
-            assert!((20.0..42.0).contains(&lap), "{spd} {gear}: {lap}s");
+            assert!((13.0..30.0).contains(&lap), "{spd} {gear}: {lap}s");
         }
         assert!(race_speed(0.5, 3, 0.8) > race_speed(0.5, 0, 0.8));
     }
@@ -1006,6 +1063,22 @@ mod tests {
         // 같은 처음 속도가 늘 같은 결과를 내지 않는다(물결·체력·스퍼트).
         assert!(hare.pace(0.9, 3.0) < hare.pace(0.1, 3.0));
         assert!(tortoise.pace(0.9, 3.0) > tortoise.pace(0.5, 3.0));
+    }
+
+    #[test]
+    fn tired_robots_pick_a_way_to_recover_by_personality() {
+        let w = Wallet::new(START_MONEY);
+        let mid = [0.5; 3];
+        assert_eq!(plan_recovery(&w, "hungry", 10.0, 10.0, mid), Recover::Food);
+        assert_eq!(plan_recovery(&w, "sleepy", 10.0, 10.0, mid), Recover::Home);
+        assert_eq!(plan_recovery(&w, "lively", 10.0, 10.0, mid), Recover::Charge);
+        // 돈이 없으면 집으로
+        let broke = Wallet::new(10_000);
+        assert_eq!(plan_recovery(&broke, "lively", 10.0, 10.0, mid), Recover::Home);
+        // 집이 아주 가깝고 상가가 멀면 집
+        assert_eq!(plan_recovery(&w, "lively", 1.0, 40.0, mid), Recover::Home);
+        assert_eq!(Purchase::Charge.shop(), 5);
+        assert_eq!(Purchase::Charge.price(), CHARGE_PRICE);
     }
 
     #[test]

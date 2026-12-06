@@ -266,15 +266,17 @@ pub fn encode_world_as(w: &World, version: u32) -> Vec<u8> {
     out.extend_from_slice(&w.races_run.to_le_bytes());
     // v4: 가게별 장사 기록 · 마을 지원금 · 거래 장부
     if version >= 4 {
-        encode_v4_tail(w, &mut out);
+        encode_v4_tail(w, &mut out, version);
     }
     let sum = fnv1a(&out);
     out.extend_from_slice(&sum.to_le_bytes());
     out
 }
 
-fn encode_v4_tail(w: &World, out: &mut Vec<u8>) {
-    for b in &w.shop_books {
+fn encode_v4_tail(w: &World, out: &mut Vec<u8>, version: u32) {
+    // v4 는 가게 5곳, v5 부터 충전소까지 6곳
+    let books = if version >= 5 { SHOP_COUNT } else { 5 };
+    for b in w.shop_books.iter().take(books) {
         out.extend_from_slice(&b.revenue.to_le_bytes());
         out.extend_from_slice(&b.sales.to_le_bytes());
     }
@@ -393,9 +395,10 @@ pub fn decode_world(bytes: &[u8]) -> Option<World> {
 
         let p = &mut world.pets[i];
         p.energy = energy;
-        // v4 부터 마을이 커졌다 — 그 전 저장의 좌표는 새 마을과 맞지 않으므로
-        // 위치·보금자리는 새 마을의 시작 자리로 두고, 기분·살림·전적만 이어받는다.
-        if version >= 4 {
+        // 마을 배치가 바뀐 버전(v4: 큰 고리 마을, v5: 가운데 마을·서쪽 트랙·동쪽 상가) 이전 저장의
+        // 좌표는 새 마을과 맞지 않으므로 위치·보금자리는 새 마을의 시작 자리로 두고,
+        // 기분·살림·전적·가구·장부만 이어받는다.
+        if version >= WORLD_VERSION {
             p.pos = pos;
             p.vel = vel;
             p.yaw = yaw;
@@ -462,7 +465,8 @@ pub fn decode_world(bytes: &[u8]) -> Option<World> {
     }
     if version >= 4 {
         let mut books = [ShopBook::default(); SHOP_COUNT];
-        for b in books.iter_mut() {
+        let stored = if version >= 5 { SHOP_COUNT } else { 5 };
+        for b in books.iter_mut().take(stored) {
             b.revenue = i64::from_le_bytes(bytes.get(at..at + 8)?.try_into().ok()?);
             at += 8;
             b.sales = read_u32(bytes, &mut at)?;
@@ -592,6 +596,22 @@ mod tests {
         assert_eq!(back.support_total, 360_000);
         assert_eq!(back.deal_seq, 2);
         assert_eq!(back.deals, w.deals);
+    }
+
+    #[test]
+    fn a_v4_save_keeps_furniture_and_books_but_moves_robots() {
+        let mut w = World::new();
+        w.pets[2].pos = [0.0, 0.0, 22.0];
+        w.pets[2].wallet.furniture = 0b1011;
+        w.pets[2].wallet.money = 7_000_000;
+        w.shop_books[3].sales = 9;
+        w.shop_books[5].sales = 4; // 충전소는 v4 에 없다
+        let back = decode_world(&encode_world_as(&w, 4)).expect("v4 저장도 열린다");
+        assert_eq!(back.pets[2].wallet.furniture, 0b1011);
+        assert_eq!(back.pets[2].wallet.money, 7_000_000);
+        assert_eq!(back.shop_books[3].sales, 9);
+        assert_eq!(back.shop_books[5].sales, 0);
+        assert_eq!(back.pets[2].pos, World::new().pets[2].pos, "자리는 새 마을 기준");
     }
 
     #[test]

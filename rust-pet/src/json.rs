@@ -468,7 +468,7 @@ pub fn world_json(w: &World) -> String {
     };
     let hour = w.hour();
     format!(
-        "{{\"ok\":true,\"version\":\"{}\",\"layoutVersion\":4,\"tick\":{},\"clock\":{},\"selected\":{},\"radius\":{},\"homeRadius\":{},\"parkRadius\":{},\"track\":{{\"radius\":{},\"lap\":{}}},\"time\":{{\"hour\":{},\"daylight\":{},\"night\":{}}},\"race\":{},\"shop\":{{\"visits\":{},\"revenue\":{}}},\"shops\":[{}],\"deals\":[{}],\"support\":{},\"heard\":{},\"racesRun\":{},\"totalWorth\":{},\"totalMoney\":{},\"summary\":\"{}\",\"pets\":[{}],\"log\":[{}],\"talk\":[{}],\"paramCount\":{}}}",
+        "{{\"ok\":true,\"version\":\"{}\",\"layoutVersion\":5,\"tick\":{},\"clock\":{},\"selected\":{},\"radius\":{},\"homeRadius\":{},\"parkRadius\":{},\"track\":{{\"radius\":{},\"lap\":{}}},\"time\":{{\"hour\":{},\"daylight\":{},\"night\":{},\"sky\":\"{}\"}},\"race\":{},\"shop\":{{\"visits\":{},\"revenue\":{}}},\"shops\":[{}],\"deals\":[{}],\"support\":{},\"heard\":{},\"racesRun\":{},\"totalWorth\":{},\"totalMoney\":{},\"summary\":\"{}\",\"pets\":[{}],\"log\":[{}],\"talk\":[{}],\"paramCount\":{}}}",
         crate::VERSION,
         w.tick,
         num(w.clock),
@@ -481,6 +481,7 @@ pub fn world_json(w: &World) -> String {
         num(hour),
         num(crate::world::daylight(hour)),
         night,
+        crate::world::sky_phase(hour),
         race,
         w.shop_visits,
         w.shop_revenue,
@@ -693,7 +694,7 @@ mod tests {
         assert!(j.contains("\"money\":10000000"));
         assert!(j.contains("\"houseName\":\"오두막\""));
         // 가게 5곳·집 안·가슴 창
-        assert_eq!(j.matches("\"revenue\":").count(), 6, "상가 전체 1 + 가게 5");
+        assert_eq!(j.matches("\"revenue\":").count(), 7, "상가 전체 1 + 가게 5 + 충전소");
         for key in ["\"furniture\":[", "\"homeActivity\":", "\"chest\":{", "\"errand\":", "\"cheerSlot\":"] {
             assert_eq!(j.matches(key).count(), 12, "{key}");
         }
@@ -710,7 +711,7 @@ mod tests {
         // v1.2.0 마을 — 집 좌표와 '집에서 쉬는 중' 상태가 함께 내려간다.
         assert_eq!(j.matches("\"homeX\":").count(), 12);
         assert_eq!(j.matches("\"atHome\":").count(), 12);
-        assert!(j.contains("\"radius\":30"), "{}", &j[..120]);
+        assert!(j.contains("\"radius\":48"), "{}", &j[..120]);
         assert!(j.contains("\"heard\":{\"text\":\"안녕\""), "들은 말과 이유가 실린다");
         for name in ["모모", "루루", "코코", "보리", "나나", "토토", "깜이", "별이", "두두", "포포"] {
             assert!(j.contains(name), "missing {name}");

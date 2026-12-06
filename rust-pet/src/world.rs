@@ -13,7 +13,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::brain::PetBrain;
-use crate::econ::{self, Cheer, Deal, DealKind, Job, Payer, Phase, Purchase, Race, ShopBook, Wallet};
+use crate::econ::{self, Cheer, Deal, DealKind, Job, Payer, Phase, Purchase, Race, Recover, ShopBook, Wallet};
 use crate::encoder::encode;
 use crate::layout::{self, SHOPS, SHOP_COUNT};
 use crate::lexicon;
@@ -39,8 +39,8 @@ pub const REFEREE: usize = PET_COUNT;
 pub const MERCHANT: usize = PET_COUNT + 1;
 pub const WORLD_FILE: &str = "world_state.bin";
 pub const WORLD_MAGIC: &[u8; 8] = b"RUSTWLD1";
-/// v4: 큰 마을(순환 트랙·상가 5곳)·가구·거래 장부·마을 지원금
-pub const WORLD_VERSION: u32 = 4;
+/// v4: 큰 마을·가구·거래 장부·마을 지원금 / v5: 마을 가운데 + 서쪽 트랙 + 동쪽 상가 6칸(충전소)
+pub const WORLD_VERSION: u32 = 5;
 /// 서로 인식하는 거리
 pub const MEET_DISTANCE: f32 = 1.0;
 /// 한 번의 신호 대화가 이어지는 시간(초) — 이 동안 둘은 마주 서서 움직이지 않는다.
@@ -236,6 +236,10 @@ pub struct Pet {
     pub shop_ready: f32,
     /// 상가에 가서 살 것(저장하지 않음)
     pub errand: Option<Purchase>,
+    /// 집으로 가는 중(지쳐서·놀러·손님 맞으러) — 저장하지 않음
+    pub homebound: bool,
+    /// 집에 이 시각까지는 머문다(저장하지 않음)
+    pub stay_until: f32,
     /// 다음에 알바를 뛸 수 있는 시각(초, 저장하지 않음)
     pub job_ready: f32,
     pub mood: [f32; OUT],
@@ -395,8 +399,11 @@ fn step_toward(pet: &mut Pet, tx: f32, tz: f32, speed: f32, dt: f32) -> bool {
 pub fn job_point(kind: u8) -> (f32, f32) {
     match Job::from_u8(kind) {
         Job::Delivery => layout::shop_backyard(),
-        Job::Park => (2.8, 5.1),
-        Job::Track => layout::polar(0.42, layout::TRACK_RADIUS + layout::TRACK_HALF_WIDTH + 0.7),
+        Job::Park => (2.6, 4.6),
+        Job::Track => {
+            let (x, z) = layout::finish_point();
+            (x + layout::TRACK_HALF_WIDTH + 1.0, z + 7.5)
+        }
     }
 }
 
@@ -443,21 +450,32 @@ pub fn kst_hour_now() -> f32 {
     ((secs + KST_OFFSET_SECS) % 86_400) as f32 / 3600.0
 }
 
-/// 밤인가 — 22시부터 다음 날 6시 30분까지.
-pub fn is_night(hour: f32) -> bool {
-    hour >= 22.0 || hour < 6.5
+/// 로봇 마을에는 밤이 없다 — 로봇은 시각이 아니라 자기 기운(배터리)을 보고 쉰다.
+pub fn is_night(_hour: f32) -> bool {
+    false
 }
 
-/// 햇빛 세기(0 = 밤, 1 = 한낮) — 해 뜨는 6~7시 반, 해 지는 18~19시 반에 부드럽게 바뀐다.
+/// 하늘 밝기(0.55 = 저녁, 1 = 한낮) — 아침·낮·노을·저녁으로 하늘색만 은은하게 바뀐다(캄캄해지지 않는다).
 pub fn daylight(hour: f32) -> f32 {
     let smooth = |t: f32| {
         let t = t.clamp(0.0, 1.0);
         t * t * (3.0 - 2.0 * t)
     };
-    if hour < 12.0 {
-        smooth((hour - 6.0) / 1.5)
+    let raw = if hour < 12.0 {
+        smooth((hour - 5.5) / 2.0)
     } else {
-        1.0 - smooth((hour - 18.0) / 1.5)
+        1.0 - smooth((hour - 17.5) / 2.5)
+    };
+    0.55 + 0.45 * raw
+}
+
+/// 하늘 빛깔 이름 — 화면이 색을 고른다.
+pub fn sky_phase(hour: f32) -> &'static str {
+    match hour {
+        h if (5.0..9.0).contains(&h) => "morning",
+        h if (9.0..17.0).contains(&h) => "day",
+        h if (17.0..20.0).contains(&h) => "sunset",
+        _ => "evening",
     }
 }
 
@@ -594,6 +612,8 @@ fn new_pet(id: usize, rng: &mut Rng) -> Pet {
         mode_until: 0.0,
         shop_ready: 0.0,
         errand: None,
+        homebound: false,
+        stay_until: 0.0,
         job_ready: 0.0,
         mood: seed_mood(favorite),
         state_id: (favorite * VARIANT_COUNT + 1) as u16,
@@ -645,8 +665,33 @@ impl World {
         self.time_override.unwrap_or_else(kst_hour_now)
     }
 
+    /// 로봇 마을에는 밤이 없다(하늘색만 바뀐다).
     pub fn night(&self) -> bool {
         is_night(self.hour())
+    }
+
+    /// 집 안 보기 — 주인 로봇을 집으로 불러 무엇을 하는지 보여 준다. 경기 중이면 부르지 않는다.
+    pub fn call_home(&mut self, i: usize) -> bool {
+        if i >= PET_COUNT || self.racing(i) {
+            return false;
+        }
+        let clock = self.clock;
+        let name = self.pets[i].name;
+        let p = &mut self.pets[i];
+        p.stay_until = p.stay_until.max(clock + 50.0);
+        if p.at_home {
+            return true;
+        }
+        if matches!(p.mode, Mode::ToShop | Mode::Shop) {
+            p.errand = None;
+            p.mode = Mode::Idle;
+        }
+        if matches!(p.mode, Mode::ToJob(_) | Mode::Job(_)) {
+            return false; // 일하는 중에는 일을 마치고 온다
+        }
+        p.homebound = true;
+        p.hint = format!("{}는 손님을 맞으러 집으로 가요", name);
+        true
     }
 
     /// 장부에 한 줄 적는다.
@@ -1073,13 +1118,20 @@ impl World {
                 return;
             }
             Mode::Shop => {
-                let shop = self.pets[i].errand.map(|e| e.shop()).unwrap_or(0);
+                let errand = self.pets[i].errand;
+                let shop = errand.map(|e| e.shop()).unwrap_or(0);
                 let (cx, cz) = layout::shop_center(shop);
                 let p = &mut self.pets[i];
                 p.vel = [0.0; 3];
                 p.pos[1] = ((clock * 1.6 + i as f32).sin().abs()) * 0.015;
                 // 가게 쪽을 바라본다.
                 p.yaw = (cz - p.pos[2]).atan2(cx - p.pos[0]) + std::f32::consts::FRAC_PI_2;
+                if errand == Some(Purchase::Charge) {
+                    // 충전소 — 서 있는 동안 배터리가 빠르게 찬다. 가득 차면 값을 치른다.
+                    p.energy = (p.energy + dt * 0.065).min(1.0);
+                    p.mode_until = if p.energy >= 0.96 { clock } else { clock + 1.0 };
+                    p.hint = format!("{}는 충전 중이에요 ⚡ {}%", p.name, (p.energy * 100.0) as i32);
+                }
                 return;
             }
             Mode::ToJob(kind) => {
@@ -1130,11 +1182,14 @@ impl World {
                 p.target = [p.home_x, 0.0, p.home_z];
                 p.vel = [0.0; 3];
                 p.yaw = p.home_yaw;
-                p.energy = (p.energy + dt * 0.018).min(1.0);
+                // 침대가 있으면 더 빨리 쉰다.
+                let rate = if p.wallet.has(0) { 0.028 } else { 0.018 };
+                p.energy = (p.energy + dt * rate).min(1.0);
                 (self.clock - p.home_since, p.energy)
             };
-            // 기운이 차거나 너무 오래 혼자 있으면 다시 마을로 나온다(밤에는 아침까지 잔다).
-            if !self.night() && since > 10.0 && (energy >= 0.92 || since > 75.0) {
+            // 기운이 차거나(놀러 온 거면 머물 시간이 지나면) 다시 마을로 나온다.
+            let stay = self.pets[i].stay_until;
+            if since > 10.0 && self.clock >= stay && (energy >= 0.9 || since > 75.0) {
                 let target = self.pick_target(i);
                 let name = self.pets[i].name;
                 let p = &mut self.pets[i];
@@ -1146,23 +1201,21 @@ impl World {
                 p.hint = format!("{}는 기운을 차려 마을로 나왔어요", name);
                 self.push_log(i, i, format!("{}가 보금자리에서 나와 놀러 나왔어요", name));
             } else {
-                let night = self.night();
-                let (_, label) = home_activity(&self.pets[i], night, self.clock);
+                let (_, label) = home_activity(&self.pets[i], false, self.clock);
                 let name = self.pets[i].name;
                 self.pets[i].hint = format!("{}는 보금자리에서 {}이에요", name, label);
-                if night {
-                    // 밤잠은 기운을 더 빨리 채운다.
-                    self.pets[i].energy = (self.pets[i].energy + dt * 0.012).min(1.0);
-                }
             }
             return;
         }
 
         let mut energy = (self.pets[i].energy - dt * 0.0016).clamp(0.0, 1.0);
         let (hx, hz, hpos) = (self.pets[i].home_x, self.pets[i].home_z, self.pets[i].pos);
-        // 에너지가 낮거나 혼자 쉬고 싶은 기분이거나 밤이면 자기 집으로 돌아간다.
-        let night = self.night();
-        let wants_home = night || energy < 0.34 || solo_mood(dominant(&self.pets[i].mood));
+        // 집에 가기로 했거나(쉬러·놀러·손님 맞으러) 혼자 있고 싶은 기분이거나, 배터리가 바닥이면 집으로.
+        if energy < 0.12 {
+            self.pets[i].homebound = true;
+        }
+        let homebound = self.pets[i].homebound;
+        let wants_home = homebound || solo_mood(dominant(&self.pets[i].mood));
         let hdx = hx - hpos[0];
         let hdz = hz - hpos[2];
         let home_dist = (hdx * hdx + hdz * hdz).sqrt();
@@ -1177,16 +1230,26 @@ impl World {
                 p.vel = [0.0; 3];
                 p.yaw = p.home_yaw;
                 p.energy = energy.max(0.1);
-                p.hint = format!("{}는 보금자리에서 쉬는 중이에요", name);
-                self.push_log(i, i, format!("{}가 보금자리로 돌아가 쉬기 시작했어요", name));
+                p.homebound = false;
+                // 지쳐서 온 거면 기운이 찰 때까지, 놀러 온 거면 잠깐 머문다.
+                let rest = energy < 0.5;
+                if p.stay_until < self.clock {
+                    p.stay_until = self.clock + if rest { 10.0 } else { 35.0 + (i as f32 * 7.3) % 30.0 };
+                }
+                p.hint = format!("{}는 보금자리에 들어왔어요", name);
+                self.push_log(
+                    i,
+                    i,
+                    if rest {
+                        format!("{}가 지쳐서 집에 들어가 쉬어요", name)
+                    } else {
+                        format!("{}가 집에 들러 시간을 보내요", name)
+                    },
+                );
                 return;
             }
             self.pets[i].target = [hx, 0.0, hz];
-            self.pets[i].hint = if night {
-                format!("{}는 밤이라 집으로 가는 중이에요", self.pets[i].name)
-            } else {
-                format!("{}는 보금자리로 돌아가는 중이에요", self.pets[i].name)
-            };
+            self.pets[i].hint = format!("{}는 보금자리로 돌아가는 중이에요", self.pets[i].name);
         } else if let Some(k) = self.cheer_slot(i) {
             // 응원 투자를 건 로봇은 트랙 관중석으로 가서 본다.
             let (sx, sz) = layout::stand_point(k);
@@ -1268,11 +1331,16 @@ impl World {
         if roll < 0.80 {
             // 상가 거리 구경 — 진열창 앞
             let k = self.rng.below(SHOP_COUNT);
-            let a = SHOPS[k].angle + self.rng.range(-0.08, 0.08);
-            let (x, z) = layout::polar(a, layout::SHOP_COUNTER_RADIUS - self.rng.range(0.2, 1.0));
+            let (cx, cz) = layout::shop_counter(k);
+            return [cx - self.rng.range(0.4, 1.6), 0.0, cz + self.rng.range(-0.9, 0.9)];
+        }
+        if roll < 0.84 && i < PET_COUNT && self.pets[i].role == "villager" {
+            // 가끔 자기 집에 들러 TV·피아노·요리 같은 일을 한다.
+            self.pets[i].homebound = true;
+            let (x, z) = (self.pets[i].home_x, self.pets[i].home_z);
             return [x, 0.0, z];
         }
-        if roll < 0.86 {
+        if roll < 0.88 {
             // 친한 로봇 집 앞마당에 놀러 간다
             let mut best = (0usize, -1.0f32);
             for j in 0..PET_COUNT {
@@ -1721,13 +1789,40 @@ impl World {
                 self.start_job(i);
                 continue;
             }
+            // ---- 지쳤다 — 집에서 쉬기 · 마트에서 먹기 · 충전소에서 충전 중 하나를 스스로 고른다.
+            let (at_home, homebound) = (self.pets[i].at_home, self.pets[i].homebound);
+            if !at_home && !homebound && energy < 0.38 {
+                let p = &self.pets[i];
+                let d_home = ((p.home_x - p.pos[0]).powi(2) + (p.home_z - p.pos[2]).powi(2)).sqrt();
+                let (sx, sz) = layout::shop_counter(3);
+                let d_shop = ((sx - p.pos[0]).powi(2) + (sz - p.pos[2]).powi(2)).sqrt();
+                let noise = [self.rng.f32(), self.rng.f32(), self.rng.f32()];
+                let wallet = p.wallet;
+                let way = econ::plan_recovery(&wallet, key, d_home, d_shop, noise);
+                let name = self.pets[i].name;
+                let pet = &mut self.pets[i];
+                match way {
+                    Recover::Home => pet.homebound = true,
+                    Recover::Food => {
+                        pet.mode = Mode::ToShop;
+                        pet.errand = Some(econ::plan_snack(&wallet, energy).unwrap_or(Purchase::Food(2)));
+                    }
+                    Recover::Charge => {
+                        pet.mode = Mode::ToShop;
+                        pet.errand = Some(Purchase::Charge);
+                    }
+                }
+                pet.hint = format!("{}는 배터리가 부족해서 {}를 골랐어요", name, way.label());
+                self.push_log(i, i, format!("{}: 기운 {}% — {}를 하러 가요", name, (energy * 100.0) as i32, way.label()));
+                continue;
+            }
             if home || self.clock < shop_ready || econ::needs_job(money) {
                 continue;
             }
             let wallet = self.pets[i].wallet;
             let hungry = if key == "hungry" { 1.8 } else { 1.0 };
             let errand = if let Some(p) = econ::plan_snack(&wallet, energy)
-                .filter(|_| self.rng.f32() < 0.03 * hungry * chance)
+                .filter(|_| self.rng.f32() < 0.012 * hungry * chance)
             {
                 Some(p)
             } else if let Some(p) = econ::plan_purchase(&wallet, econ::RESERVE)
@@ -1833,7 +1928,7 @@ impl World {
             Purchase::Gear(g) => g == w.gear + 1 && w.money - purchase.price() >= econ::RESERVE,
             Purchase::House(h) => h == w.house + 1 && w.money - purchase.price() >= econ::RESERVE,
             Purchase::Furniture(f) => !w.has(f as usize) && w.room_left() > 0 && w.money - purchase.price() >= econ::RESERVE,
-            Purchase::Food(_) | Purchase::Drink(_) => w.money >= purchase.price(),
+            Purchase::Food(_) | Purchase::Drink(_) | Purchase::Charge => w.money >= purchase.price(),
         };
         let name = self.pets[i].name;
         let shop = purchase.shop();
@@ -1863,6 +1958,7 @@ impl World {
             Purchase::House(_) => set_state(p, 4 * VARIANT_COUNT + 3, 0.75),
             Purchase::Food(_) => set_state(p, 0 * VARIANT_COUNT + 2, 0.6),
             Purchase::Drink(_) => set_state(p, 11 * VARIANT_COUNT + 2, 0.6),
+            Purchase::Charge => set_state(p, 20 * VARIANT_COUNT + 2, 0.65),
             _ => set_state(p, 7 * VARIANT_COUNT + 2, 0.62),
         }
         p.hint = format!("{}는 {}에서 '{}'을 샀어요", name, SHOPS[shop].name, purchase.name());
@@ -2394,7 +2490,7 @@ mod tests {
             seen.push(key);
         }
         assert_eq!(seen.len(), PET_COUNT);
-        assert_eq!(WORLD_RADIUS, 30.0, "마을이 예전(11.3)보다 훨씬 넓다");
+        assert_eq!(WORLD_RADIUS, 48.0, "대지가 예전(11.3)보다 훨씬 넓다");
     }
 
     #[test]
@@ -2704,35 +2800,84 @@ mod tests {
     }
 
     #[test]
-    fn at_night_everyone_goes_home_to_sleep_and_comes_out_in_the_morning() {
+    fn there_is_no_night_robots_stay_out_at_any_hour() {
         let mut w = World::new();
-        w.time_override = Some(23.0);
+        w.time_override = Some(23.5);
         for _ in 0..240 {
             w.tick(1.0);
         }
-        let home = w.pets.iter().take(PET_COUNT).filter(|p| p.at_home).count();
-        assert!(home >= 9, "밤에는 거의 다 집에 있어야 한다: {home}");
-        assert!(w.race.is_none(), "밤에는 경기가 없다");
-        let (key, _) = home_activity(&w.pets[0], true, w.clock);
-        assert!(key == "sleep" || key == "nap");
-        assert!(w.summary().contains("밤"));
-        // 아침이 오면 기운 찬 로봇부터 다시 나온다.
-        w.time_override = Some(9.0);
-        for _ in 0..200 {
-            w.tick(1.0);
-        }
         let out = w.pets.iter().take(PET_COUNT).filter(|p| !p.at_home).count();
-        assert!(out >= 5, "아침에는 나와서 논다: {out}");
+        assert!(out >= 5, "밤 11시 반에도 마을에 나와 논다: {out}");
+        assert!(!w.night());
+        assert!(!w.summary().contains("자는"));
     }
 
     #[test]
-    fn daylight_follows_the_korean_clock() {
-        assert!(is_night(23.5) && is_night(3.0) && !is_night(12.0) && !is_night(21.0));
-        assert!(daylight(13.0) > 0.99);
-        assert!(daylight(2.0) < 0.01);
-        assert!(daylight(18.5) > 0.0 && daylight(18.5) < 1.0);
-        let h = kst_hour_now();
-        assert!((0.0..24.0).contains(&h));
+    fn a_tired_robot_rests_eats_or_charges_by_itself() {
+        let mut ways = std::collections::HashSet::new();
+        for id in 0..PET_COUNT {
+            let mut w = World::new();
+            w.pets[id].energy = 0.3;
+            w.pets[id].mode = Mode::Idle;
+            w.pets[id].at_home = false;
+            for _ in 0..3 {
+                w.tick(0.5);
+                let p = &w.pets[id];
+                if p.homebound || p.at_home {
+                    ways.insert("home");
+                    break;
+                }
+                match p.errand {
+                    Some(Purchase::Charge) => { ways.insert("charge"); break; }
+                    Some(Purchase::Food(_)) => { ways.insert("food"); break; }
+                    _ => {}
+                }
+            }
+        }
+        assert!(ways.len() >= 2, "성격마다 다른 회복 방법을 골라야 한다: {ways:?}");
+    }
+
+    #[test]
+    fn charging_fills_the_battery_and_pays_the_merchant() {
+        let mut w = World::new();
+        let i = 1; // 활발형 루루
+        w.pets[i].energy = 0.2;
+        w.pets[i].mode = Mode::ToShop;
+        w.pets[i].errand = Some(Purchase::Charge);
+        let total = w.total_money();
+        let mut charged = false;
+        for _ in 0..240 {
+            w.tick(0.5);
+            if w.deals.iter().any(|d| d.who == i && d.item == "배터리 충전") {
+                charged = true;
+                break;
+            }
+        }
+        assert!(charged, "충전소에서 값을 치러야 한다: {}", w.pets[i].hint);
+        assert!(w.pets[i].energy > 0.9, "{}", w.pets[i].energy);
+        assert_eq!(w.shop_books[5].sales, 1);
+        assert_eq!(w.total_money(), total, "충전 값은 상인에게 옮겨질 뿐");
+    }
+
+    #[test]
+    fn opening_a_house_calls_its_owner_home() {
+        let mut w = World::new();
+        let i = 3;
+        w.pets[i].energy = 0.95;
+        assert!(w.call_home(i));
+        for _ in 0..120 {
+            w.tick(0.5);
+            if w.pets[i].at_home {
+                break;
+            }
+        }
+        assert!(w.pets[i].at_home, "불러서 집에 와야 한다: {}", w.pets[i].hint);
+        // 손님이 보는 동안은 금방 나가지 않는다.
+        for _ in 0..30 {
+            w.tick(0.5);
+        }
+        assert!(w.pets[i].at_home);
+        assert!(!w.call_home(REFEREE));
     }
 
     #[test]

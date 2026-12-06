@@ -399,6 +399,24 @@ pub extern "system" fn Java_com_hsh88888_rustpet_NativePet_nativeWorldTeach(
 }
 
 #[no_mangle]
+pub extern "system" fn Java_com_hsh88888_rustpet_NativePet_nativeWorldVisit(
+    env: JniEnv,
+    _class: JObject,
+    handle: i64,
+    pet_index: i32,
+) -> JString {
+    // 집 안 보기 — 그 로봇을 고르고 집으로 부른다.
+    json_guard!(env, with_session(handle, |s| {
+        if pet_index >= 0 && (pet_index as usize) < PET_COUNT {
+            let i = pet_index as usize;
+            s.world.selected = i;
+            s.world.call_home(i);
+        }
+        json::world_json(&s.world)
+    }))
+}
+
+#[no_mangle]
 pub extern "system" fn Java_com_hsh88888_rustpet_NativePet_nativeWorldSelect(
     env: JniEnv,
     _class: JObject,
