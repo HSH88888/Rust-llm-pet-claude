@@ -104,6 +104,7 @@ public class Pet3DView extends FrameLayout {
     private boolean focus = false;
     private boolean listening = false;
     private boolean hud = false;
+    private boolean serviceOn = false;
     private boolean destroyed = false;
 
     @SuppressLint({"SetJavaScriptEnabled", "AddJavascriptInterface"})
@@ -151,6 +152,7 @@ public class Pet3DView extends FrameLayout {
             @Override
             public void onPageFinished(WebView view, String url) {
                 ready = true;
+                run("window.RustPet&&window.RustPet.set24h(" + serviceOn + ")");
                 if (pendingJson != null) {
                     String json = pendingJson;
                     pendingJson = null;
@@ -212,6 +214,7 @@ public class Pet3DView extends FrameLayout {
 
     /** 상단 칩의 24시간 켜짐/꺼짐 표시를 맞춘다. */
     public void setServiceOn(boolean on) {
+        serviceOn = on;
         run("window.RustPet&&window.RustPet.set24h(" + on + ")");
     }
 
