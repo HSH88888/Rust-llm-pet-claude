@@ -7,11 +7,13 @@ android {
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "com.hsh88888.rustpet"
+        // Claude 버전은 원본 앱과 나란히 설치되도록 applicationId 만 다르게 둔다(JNI 패키지는 그대로).
+        applicationId = "com.hsh88888.rustpet.claude"
         minSdk = 26
         targetSdk = 36
-        versionCode = 6
-        versionName = "1.3.0"
+        // CI 가 -PbuildNumber=<실행 번호> 를 넘기면 빌드마다 버전 코드가 올라가 덮어 설치된다.
+        versionCode = 100 + ((project.findProperty("buildNumber") as String?)?.toIntOrNull() ?: 0)
+        versionName = "1.4.0"
         // 순수 러스트 두뇌는 arm64-v8a JNI .so 로 들어간다.
         ndk {
             abiFilters += listOf("arm64-v8a")
@@ -21,17 +23,22 @@ android {
     sourceSets["main"].jniLibs.srcDirs("src/main/jniLibs")
 
     signingConfigs {
-        getByName("debug") {
-            storeFile = file(System.getProperty("user.home") + "/.android/debug.keystore")
+        // 저장소에 들어 있는 고정 키 — 어느 PC·CI 에서 빌드해도 서명이 같아 덮어 설치가 된다.
+        // (개인용 앱이라 공개 저장소에 두었다. 스토어 배포용 키로는 쓰지 말 것.)
+        create("pet") {
+            storeFile = rootProject.file("keystore/rustpet-claude.jks")
+            storePassword = "rustpetclaude"
+            keyAlias = "rustpet"
+            keyPassword = "rustpetclaude"
         }
     }
 
     buildTypes {
         release {
-            // 약 1MB 대로 줄이기 위해 R8 + 리소스 축소. 디버그 키로 서명해 바로 설치되게 한다.
+            // 약 1MB 대로 줄이기 위해 R8 + 리소스 축소. 저장소의 고정 키로 서명한다.
             isMinifyEnabled = true
             isShrinkResources = true
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName("pet")
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
     }
