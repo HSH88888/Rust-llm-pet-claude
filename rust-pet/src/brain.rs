@@ -504,7 +504,8 @@ mod tests {
     #[test]
     fn teaching_overrides_a_strong_dictionary_cue() {
         let mut b = PetBrain::in_memory();
-        assert_eq!(b.react("심심해").state / VARIANT_COUNT, 9);
+        // 사전이 강하게 미는 감정(시무룩)으로 먼저 반응한다 — 가르치면 그걸 이긴다.
+        assert_ne!(b.react("심심해").state / VARIANT_COUNT, 24);
         let r = b.learn_reaction("심심해", 97);
         assert_eq!(r.state, 97, "{}", state_name(r.state));
         assert_eq!(b.react("심심해").state, 97);

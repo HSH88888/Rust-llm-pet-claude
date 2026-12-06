@@ -7,7 +7,7 @@
 
 use std::path::PathBuf;
 
-use rust_pet::corpus::{seed_corpus, HELDOUT};
+use rust_pet::corpus::{seed_corpus, HELDOUT, SITUATION_HELDOUT};
 use rust_pet::encoder::{encode, DIM};
 use rust_pet::net::{argmax, decode, Net, OUT};
 use rust_pet::rng::Rng;
@@ -77,21 +77,29 @@ fn main() {
         if epoch % 40 == 0 || epoch + 1 == epochs {
             let acc = accuracy(&net, &corpus);
             let held = emotion_accuracy(&net, HELDOUT);
+            let sit = emotion_accuracy(&net, SITUATION_HELDOUT);
             println!(
-                "epoch {:2}/{}  loss {:.3}  정확도 {:.1}%  새 문장 감정 {:.1}%",
+                "epoch {:2}/{}  loss {:.3}  정확도 {:.1}%  새 문장 감정 {:.1}%  일상 상황 {:.1}%",
                 epoch + 1,
                 epochs,
                 loss / corpus.len() as f32,
                 acc * 100.0,
-                held * 100.0
+                held * 100.0,
+                sit * 100.0
             );
         }
     }
 
     let acc = accuracy(&net, &corpus);
     let held = emotion_accuracy(&net, HELDOUT);
-    println!("최종: 학습 정확도 {:.1}% / 처음 보는 문장 감정 정확도 {:.1}%", acc * 100.0, held * 100.0);
-    for &(text, want) in HELDOUT {
+    let sit = emotion_accuracy(&net, SITUATION_HELDOUT);
+    println!(
+        "최종: 학습 정확도 {:.1}% / 처음 보는 문장 감정 정확도 {:.1}% / 처음 보는 일상 상황 {:.1}%",
+        acc * 100.0,
+        held * 100.0,
+        sit * 100.0
+    );
+    for &(text, want) in HELDOUT.iter().chain(SITUATION_HELDOUT.iter()) {
         let p = net.probs(&encode(text));
         let got = decode(&p).0 / VARIANT_COUNT;
         if got != want {
