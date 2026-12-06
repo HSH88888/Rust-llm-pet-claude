@@ -213,8 +213,16 @@ pub fn encode_world_as(w: &World, version: u32) -> Vec<u8> {
     out.extend_from_slice(&w.tick.to_le_bytes());
     out.extend_from_slice(&w.clock.to_le_bytes());
     out.extend_from_slice(&(w.selected as u32).to_le_bytes());
-    out.extend_from_slice(&(w.pets.len() as u32).to_le_bytes());
-    for p in &w.pets {
+    // v6 부터 15마리(고리 마을 10 + 새 이웃 2 + 심판·상인·은행장), v3~v5 는 12마리, v1~v2 는 10마리.
+    let pets = if version >= 6 {
+        ACTOR_COUNT
+    } else if version >= 3 {
+        ACTOR_COUNT - 3
+    } else {
+        PET_COUNT
+    };
+    out.extend_from_slice(&(pets as u32).to_le_bytes());
+    for p in w.pets.iter().take(pets) {
         for v in p.pos.iter().chain(p.vel.iter()) {
             out.extend_from_slice(&v.to_le_bytes());
         }
@@ -228,7 +236,7 @@ pub fn encode_world_as(w: &World, version: u32) -> Vec<u8> {
         for m in p.mood.iter() {
             out.extend_from_slice(&m.to_le_bytes());
         }
-        for a in p.affinity.iter() {
+        for a in p.affinity.iter().take(pets) {
             out.extend_from_slice(&a.to_le_bytes());
         }
         out.extend_from_slice(&(p.learned.len() as u32).to_le_bytes());
@@ -242,14 +250,20 @@ pub fn encode_world_as(w: &World, version: u32) -> Vec<u8> {
         out.extend_from_slice(hint);
         // v3: 살림 — 보유 금액·집 단계·장비·전적
         out.extend_from_slice(&p.wallet.money.to_le_bytes());
-        out.push(p.wallet.house.clamp(1, 4));
-        out.push(p.wallet.gear.min(3));
+        out.push(p.wallet.house.clamp(1, if version >= 6 { 10 } else { 4 }));
+        out.push(p.wallet.gear.min(4));
         out.extend_from_slice(&p.wallet.wins.to_le_bytes());
         out.extend_from_slice(&p.wallet.races.to_le_bytes());
         out.extend_from_slice(&p.wallet.jobs.to_le_bytes());
-        // v4: 가구
-        if version >= 4 {
-            out.push(p.wallet.furniture & 0x3f);
+        // v4: 가구 / v6: 가구 12칸(u16) + 예금·대출
+        if version >= 6 {
+            out.extend_from_slice(&p.wallet.furniture.to_le_bytes());
+        } else if version >= 4 {
+            out.push((p.wallet.furniture & 0x3f) as u8);
+        }
+        if version >= 6 {
+            out.extend_from_slice(&p.wallet.deposit.to_le_bytes());
+            out.extend_from_slice(&p.wallet.loan.to_le_bytes());
         }
     }
     out.extend_from_slice(&(w.log.len() as u32).to_le_bytes());
@@ -296,6 +310,17 @@ fn encode_v4_tail(w: &World, out: &mut Vec<u8>, version: u32) {
         out.extend_from_slice(&(item.len() as u32).to_le_bytes());
         out.extend_from_slice(item);
     }
+    // v6: 협동조합 공장 금고 · 마을 은행
+    if version >= 6 {
+        out.extend_from_slice(&w.factory_vault.to_le_bytes());
+        out.extend_from_slice(&w.factory_sales.to_le_bytes());
+        out.extend_from_slice(&w.dividends_paid.to_le_bytes());
+        out.extend_from_slice(&w.bank_capital.to_le_bytes());
+        out.extend_from_slice(&w.bank_interest.to_le_bytes());
+        out.extend_from_slice(&w.bank_loans.to_le_bytes());
+        out.extend_from_slice(&w.merchant_fees.to_le_bytes());
+        out.extend_from_slice(&w.factory_wages.to_le_bytes());
+    }
 }
 
 pub fn decode_world(bytes: &[u8]) -> Option<World> {
@@ -331,8 +356,8 @@ pub fn decode_world(bytes: &[u8]) -> Option<World> {
     let clock = read_f32(bytes, &mut at)?;
     let selected = read_u32(bytes, &mut at)? as usize;
     let count = read_u32(bytes, &mut at)? as usize;
-    // v1·v2 저장에는 열 마리만 있다 — 심판·상인은 기본값으로 채운다.
-    if count != PET_COUNT && count != ACTOR_COUNT {
+    // v1·v2 저장에는 열 마리, v3~v5 는 열둘(심판·상인), v6 부터 열다섯(은행장·새 이웃)이 있다.
+    if count != PET_COUNT && count != ACTOR_COUNT && count != ACTOR_COUNT - 3 {
         return None;
     }
     let mut world = World::new();
@@ -366,7 +391,13 @@ pub fn decode_world(bytes: &[u8]) -> Option<World> {
             *m = read_f32(bytes, &mut at)?.max(0.0);
         }
         let mut affinity = [0.0f32; ACTOR_COUNT];
-        let stored = if version >= 3 { ACTOR_COUNT } else { PET_COUNT };
+        let stored = if version >= 6 {
+            ACTOR_COUNT
+        } else if version >= 3 {
+            ACTOR_COUNT - 3
+        } else {
+            PET_COUNT
+        };
         for a in affinity.iter_mut().take(stored) {
             *a = read_f32(bytes, &mut at)?.clamp(0.0, 1.0);
         }
@@ -426,14 +457,21 @@ pub fn decode_world(bytes: &[u8]) -> Option<World> {
             let jobs = u16::from_le_bytes(bytes.get(at..at + 2)?.try_into().ok()?);
             at += 2;
             p.wallet.money = money.max(0);
-            p.wallet.house = house.clamp(1, 4);
-            p.wallet.gear = gear.min(3);
+            p.wallet.house = house.clamp(1, if version >= 6 { 10 } else { 4 });
+            p.wallet.gear = gear.min(4);
             p.wallet.wins = wins;
             p.wallet.races = races;
             p.wallet.jobs = jobs;
         }
-        if version >= 4 {
-            p.wallet.furniture = *bytes.get(at)? & 0x3f;
+        if version >= 6 {
+            p.wallet.furniture = u16::from_le_bytes(bytes.get(at..at + 2)?.try_into().ok()?);
+            at += 2;
+            p.wallet.deposit = i64::from_le_bytes(bytes.get(at..at + 8)?.try_into().ok()?).max(0);
+            at += 8;
+            p.wallet.loan = i64::from_le_bytes(bytes.get(at..at + 8)?.try_into().ok()?).max(0);
+            at += 8;
+        } else if version >= 4 {
+            p.wallet.furniture = (*bytes.get(at)? & 0x3f) as u16;
             at += 1;
         }
     }
@@ -504,6 +542,28 @@ pub fn decode_world(bytes: &[u8]) -> Option<World> {
             deals.push(Deal { seq, clock, kind, who, other, shop, item, amount, balance });
         }
         world.deals = deals;
+    }
+    if version >= 6 {
+        world.factory_vault = i64::from_le_bytes(bytes.get(at..at + 8)?.try_into().ok()?).max(0);
+        at += 8;
+        world.factory_sales = i64::from_le_bytes(bytes.get(at..at + 8)?.try_into().ok()?).max(0);
+        at += 8;
+        world.dividends_paid = i64::from_le_bytes(bytes.get(at..at + 8)?.try_into().ok()?).max(0);
+        at += 8;
+        world.bank_capital = i64::from_le_bytes(bytes.get(at..at + 8)?.try_into().ok()?).max(0);
+        at += 8;
+        world.bank_interest = i64::from_le_bytes(bytes.get(at..at + 8)?.try_into().ok()?).max(0);
+        at += 8;
+        world.bank_loans = i64::from_le_bytes(bytes.get(at..at + 8)?.try_into().ok()?).max(0);
+        at += 8;
+        world.merchant_fees = i64::from_le_bytes(bytes.get(at..at + 8)?.try_into().ok()?).max(0);
+        at += 8;
+        world.factory_wages = i64::from_le_bytes(bytes.get(at..at + 8)?.try_into().ok()?).max(0);
+        at += 8;
+        // 남는 바이트가 있으면(옛 저장에 없는 꼬리) 무시하지 않고 손상으로 본다.
+        if at != body_end {
+            return None;
+        }
     }
     Some(world)
 }
@@ -596,6 +656,75 @@ mod tests {
         assert_eq!(back.support_total, 360_000);
         assert_eq!(back.deal_seq, 2);
         assert_eq!(back.deals, w.deals);
+    }
+
+    #[test]
+    fn v6_keeps_ten_tier_homes_deposits_loans_factory_and_bank() {
+        let mut w = World::new();
+        w.pets[1].wallet.house = 10;
+        w.pets[1].wallet.gear = 4;
+        w.pets[1].wallet.furniture = 0x0fff;
+        w.pets[1].wallet.deposit = 2_300_000;
+        w.pets[1].wallet.loan = 1_100_000;
+        w.factory_vault = 1_700_000;
+        w.factory_sales = 9_400_000;
+        w.dividends_paid = 7_700_000;
+        w.bank_capital = 4_200_000;
+        w.bank_interest = 310_000;
+        w.bank_loans = 1_100_000;
+        w.merchant_fees = 1_234_000;
+        let back = decode_world(&encode_world(&w)).expect("v6");
+        let p = &back.pets[1];
+        assert_eq!((p.wallet.house, p.wallet.gear, p.wallet.furniture), (10, 4, 0x0fff));
+        assert_eq!(p.wallet.house_name(), "스마트 타워");
+        assert_eq!((p.wallet.deposit, p.wallet.loan), (2_300_000, 1_100_000));
+        assert_eq!(back.factory_vault, 1_700_000);
+        assert_eq!(back.factory_sales, 9_400_000);
+        assert_eq!(back.dividends_paid, 7_700_000);
+        assert_eq!(back.bank_capital, 4_200_000);
+        assert_eq!(back.bank_interest, 310_000);
+        assert_eq!(back.merchant_fees, 1_234_000);
+        assert_eq!(back.pets.len(), ACTOR_COUNT);
+        assert_eq!(back.pets[ACTOR_COUNT - 1].name, "솔이");
+    }
+
+    #[test]
+    fn a_v5_save_keeps_money_and_records_and_moves_into_the_new_village() {
+        let mut w = World::new();
+        w.pets[4].pos = [0.0, 0.0, 22.0];
+        w.pets[4].wallet.money = 8_800_000;
+        w.pets[4].wallet.house = 3;
+        w.pets[4].wallet.gear = 2;
+        w.pets[4].wallet.furniture = 0b1011;
+        w.pets[4].learned.push(("테스트".into(), 70));
+        w.shop_books[2].sales = 5;
+        w.factory_vault = 999_999; // v5 에는 없는 값
+        let old = encode_world_as(&w, 5);
+        let back = decode_world(&old).expect("v5 저장도 열린다");
+        let p = &back.pets[4];
+        assert_eq!(p.wallet.money, 8_800_000);
+        assert_eq!((p.wallet.house, p.wallet.gear, p.wallet.furniture), (3, 2, 0b1011));
+        assert_eq!(p.learned.len(), 1);
+        assert_eq!(back.shop_books[2].sales, 5);
+        assert_eq!(p.wallet.deposit, 0);
+        assert_eq!(p.wallet.loan, 0);
+        assert_eq!(back.factory_vault, 0, "새 장부는 0에서 시작");
+        // 배치가 바뀌었으니 위치는 새 마을 기준
+        assert_eq!(p.pos, World::new().pets[4].pos);
+        // v5 에 없던 은행장·새 이웃은 기본값으로 채워진다.
+        assert_eq!(back.pets.len(), ACTOR_COUNT);
+        assert_eq!(back.pets[crate::world::BANKER].role, "banker");
+        assert_eq!(back.pets[crate::world::RESIDENT_A].name, "보람");
+    }
+
+    #[test]
+    fn a_v3_save_still_opens_after_the_bank_and_factory_arrived() {
+        let mut w = World::new();
+        w.pets[7].wallet.money = 3_210_000;
+        let back = decode_world(&encode_world_as(&w, 3)).expect("v3");
+        assert_eq!(back.pets[7].wallet.money, 3_210_000);
+        assert_eq!(back.pets.len(), ACTOR_COUNT);
+        assert_eq!(back.bank_capital, crate::econ::BANK_START);
     }
 
     #[test]

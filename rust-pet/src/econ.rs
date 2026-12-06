@@ -1,15 +1,18 @@
-//! 마을 경제 `v1.4.0` — 지갑(보유 금액·집 단계·장비·가구·전적), 1:1 트랙 내기와
-//! 응원 배당 정산, 상가 5곳의 구매 판단, 고용주가 주는 알바, 거래 장부.
+//! 마을 경제 `v1.4.2` — 지갑(보유 금액·예금·대출·집 10단계·장비·가구·전적), 1:1 트랙 내기와
+//! 응원 배당 정산, 상가 6곳의 구매 판단, 협동조합 공장의 순환 정산·배당, 마을 은행의 예금·대출,
+//! 알바, 거래 장부.
 //!
 //! 이 모듈은 **순수 계산만** 한다(좌표 이동·생활 틱은 `world.rs`, 좌표는 `layout.rs`).
 //! 그래야 돈이 새거나 사라지지 않는지를 단위 테스트로 바로 확인할 수 있다.
 //!
-//! * 10마리 로봇은 각자 `1,000만 원`으로 시작한다. 심판·상인 로봇도 따로 잔고를 갖는다.
+//! * 10마리 로봇은 각자 `1,000만 원`으로 시작한다. 심판·상인·은행장·새 이웃도 따로 잔고를 갖는다.
 //! * 내기 판돈은 두 로봇이 각자 걸고, 이긴 쪽이 판돈 전부에서 심판 수수료를 뺀 상금을 받는다.
 //! * 관전 로봇의 응원 투자는 **파리뮤추얼** — 이긴 쪽에 건 사람들이 진 쪽 응원금을 나눠 갖는다.
-//! * 상가 5곳: 장비점·건축사무소·가구점·마트·카페. 판 돈은 상인 지갑으로 간다.
-//! * **닫힌 경제**: 알바비는 허공에서 생기지 않고 상인(배달·공원 정리)과 심판(트랙 정비)이
-//!   자기 지갑에서 준다. 둘 다 바닥일 때만 마을 지원금이 나온다(장부에 따로 남는다).
+//! * 상가 6곳: 장비점·건축사무소·가구점·마트·카페·충전소. 물건값의 **82%는 협동조합 공장 금고**로,
+//!   **18%만 상인(장돌) 수수료**로 간다. 금고가 차면 마을 로봇 모두에게 **배당**으로 돌아간다.
+//! * **마을 은행**: 예금에 이자를 주고, 집·장비를 살 때 모자란 돈을 대출해 준다(상환은 이자 포함).
+//! * **닫힌 경제**: 알바비는 허공에서 생기지 않고 고용주(상인·심판·공장 금고·은행)가 자기 지갑에서
+//!   준다. 모두 바닥일 때만 마을 지원금이 나온다(장부에 따로 남는다).
 //! * 경주 속도는 출발 순간 고정되지 않는다 — **체력**이 떨어지고 **막판 스퍼트**가 터져 역전이 난다.
 
 pub use crate::layout::{start_point, track_point, track_yaw, LAP_LENGTH};
@@ -18,14 +21,18 @@ pub use crate::layout::{start_point, track_point, track_yaw, LAP_LENGTH};
 pub const START_MONEY: i64 = 10_000_000;
 /// 심판 로봇의 시작 잔고(수수료로 불어나고 트랙 정비 알바비로 풀린다).
 pub const REFEREE_START: i64 = 2_500_000;
-/// 상인 로봇의 시작 잔고(매출이 쌓이고 배달·정리 알바비로 풀린다).
+/// 상인 로봇의 시작 잔고(수수료가 쌓이고 배달·정리 알바비로 풀린다).
 pub const MERCHANT_START: i64 = 4_000_000;
+/// 은행장 금고의 시작 자본 — 예금 이자를 여기서 낸다.
+pub const BANK_START: i64 = 6_000_000;
 /// 이 아래로 떨어지면 알바를 뛰는 선.
 pub const POOR_LINE: i64 = 500_000;
 /// 상점에서 사고도 남겨 두는 생활비.
 pub const RESERVE: i64 = 400_000;
 /// 알바 한 번의 품삯.
 pub const JOB_PAY: i64 = 180_000;
+/// 공장·상점 자발적 알바는 조금 더 준다(더 벌고 싶은 로봇이 스스로 나선다).
+pub const SIDE_JOB_PAY: i64 = 240_000;
 /// 판돈 하한·상한 — 잔고의 5%를 걸되 이 범위로 자른다.
 pub const STAKE_MIN: i64 = 200_000;
 pub const STAKE_MAX: i64 = 1_000_000;
@@ -35,52 +42,118 @@ pub const CHEER_MAX: i64 = 100_000;
 /// 심판 수수료 4% (판돈), 응원 배당 수수료 5% (진 쪽 응원금).
 pub const FEE_BPS: i64 = 400;
 pub const CHEER_FEE_BPS: i64 = 500;
+/// 상가 판매 대금 중 상인(장돌)이 갖는 수수료 몫 — 18%. 나머지 82%는 협동조합 공장 금고로.
+pub const FACTORY_FEE_BPS: i64 = 1_800;
+/// 공장 금고가 이만큼 쌓이면 마을 로봇들에게 배당한다.
+pub const FACTORY_VAULT_GOAL: i64 = 1_200_000;
+/// 은행 — 예금 이자율(지급 주기마다 0.35%) · 대출 이자율(상환 시 0.9%).
+pub const DEPOSIT_RATE_BPS: i64 = 350;
+pub const LOAN_RATE_BPS: i64 = 900;
+/// 예금·대출의 최소 단위.
+pub const DEPOSIT_MIN: i64 = 300_000;
+pub const LOAN_MIN: i64 = 600_000;
+pub const LOAN_MAX: i64 = 8_000_000;
 
-/// 집 단계 이름 — 1단계 오두막에서 4단계 저택까지.
-pub const HOUSE_NAMES: [&str; 4] = ["오두막", "2층집", "정원집", "저택"];
-/// 집을 다음 단계로 올리는 값.
-pub const HOUSE_COST: [i64; 4] = [0, 1_000_000, 2_500_000, 5_000_000];
+/// 집 단계 이름 — 1단계 텐트에서 10단계 스마트 타워까지.
+pub const HOUSE_NAMES: [&str; 10] = [
+    "텐트",
+    "오두막",
+    "원룸",
+    "단층집",
+    "2층집",
+    "테라스집",
+    "정원집",
+    "복층빌라",
+    "저택",
+    "스마트 타워",
+];
+/// 집을 다음 단계로 올리는 값 — `HOUSE_COST[i]` 는 i단계 집을 가진 로봇이 다음 단계로 가는 값.
+pub const HOUSE_COST: [i64; 10] = [
+    0,
+    400_000,
+    900_000,
+    1_600_000,
+    2_600_000,
+    4_000_000,
+    6_000_000,
+    9_000_000,
+    14_000_000,
+    22_000_000,
+];
 /// 집 단계별로 들여놓을 수 있는 가구 수.
-pub const HOUSE_ROOM: [u32; 4] = [2, 3, 5, 6];
-/// 트랙 장비 이름 — 없음 → 운동화 → 터보칩 → 부스터.
-pub const GEAR_NAMES: [&str; 4] = ["없음", "운동화", "터보칩", "부스터"];
+pub const HOUSE_ROOM: [u32; 10] = [2, 3, 4, 5, 6, 7, 8, 9, 10, 12];
+/// 트랙 장비 이름 — 없음 → 운동화 → 터보칩 → 부스터 → 워프코어.
+pub const GEAR_NAMES: [&str; 5] = ["없음", "운동화", "터보칩", "부스터", "워프코어"];
 /// 장비 값.
-pub const GEAR_COST: [i64; 4] = [0, 500_000, 1_200_000, 2_400_000];
+pub const GEAR_COST: [i64; 5] = [0, 500_000, 1_200_000, 2_400_000, 4_200_000];
 /// 장비가 올려 주는 트랙 속도(배율 보너스).
-pub const GEAR_SPEED: [f32; 4] = [0.0, 0.06, 0.13, 0.21];
+pub const GEAR_SPEED: [f32; 5] = [0.0, 0.06, 0.13, 0.21, 0.30];
 
-/// 가구 — (이름, 키, 값). 집 안 활동이 이것으로 정해진다.
-pub const FURNITURE: [(&str, &str, i64); 6] = [
+/// 가구 — (이름, 키, 값). 집 안 활동이 이것으로 정해진다. (앞의 6개는 예전 저장과 같은 순서)
+pub const FURNITURE: [(&str, &str, i64); 12] = [
     ("침대", "bed", 300_000),
     ("화분", "plants", 200_000),
     ("책장", "books", 250_000),
     ("주방", "kitchen", 400_000),
     ("TV", "tv", 600_000),
     ("피아노", "piano", 1_200_000),
+    ("소파", "sofa", 550_000),
+    ("스탠드", "lamp", 180_000),
+    ("어항", "aquarium", 700_000),
+    ("망원경", "telescope", 900_000),
+    ("게임기", "console", 800_000),
+    ("미술 도구", "art", 350_000),
 ];
 
 /// 마트 먹을거리 — (이름, 값, 채워 주는 기운).
-pub const FOODS: [(&str, i64, f32); 3] = [("김밥", 8_000, 0.18), ("도시락", 12_000, 0.24), ("과일 바구니", 15_000, 0.3)];
+pub const FOODS: [(&str, i64, f32); 6] = [
+    ("김밥", 8_000, 0.18),
+    ("도시락", 12_000, 0.24),
+    ("과일 바구니", 15_000, 0.30),
+    ("샌드위치", 10_000, 0.21),
+    ("떡볶이", 9_000, 0.19),
+    ("삼겹살 세트", 22_000, 0.40),
+];
 /// 카페 메뉴 — (이름, 값).
-pub const DRINKS: [(&str, i64); 3] = [("아이스티", 5_000), ("초코라떼", 7_000), ("딸기 케이크", 9_000)];
+pub const DRINKS: [(&str, i64); 6] = [
+    ("아이스티", 5_000),
+    ("초코라떼", 7_000),
+    ("딸기 케이크", 9_000),
+    ("레몬에이드", 5_500),
+    ("크루아상", 6_500),
+    ("티라미수", 8_500),
+];
+/// 취미용품 — 마트(3)에서 판다. (이름, 값, 채워 주는 기운, 기분 좋아지는 정도)
+pub const HOBBIES: [(&str, i64, f32, f32); 6] = [
+    ("연 만들기", 18_000, 0.05, 0.16),
+    ("보드게임", 35_000, 0.04, 0.20),
+    ("카메라 필름", 28_000, 0.03, 0.18),
+    ("기타 줄", 22_000, 0.03, 0.17),
+    ("퍼즐", 16_000, 0.02, 0.12),
+    ("화방 물감", 26_000, 0.03, 0.19),
+];
 /// 충전소 배터리 충전 한 번 값(가득 찰 때까지).
 pub const CHARGE_PRICE: i64 = 6_000;
 
 // ---------------------------------------------------------------- 지갑
 
-/// 로봇 한 마리의 살림 — 보유 금액·집 단계·장비·가구·전적.
+/// 로봇 한 마리의 살림 — 보유 금액·예금·대출·집 단계·장비·가구·전적.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Wallet {
     pub money: i64,
-    /// 1 = 오두막 … 4 = 저택
+    /// 1 = 텐트 … 10 = 스마트 타워
     pub house: u8,
-    /// 0 = 없음, 1 = 운동화, 2 = 터보칩, 3 = 부스터
+    /// 0 = 없음, 1 = 운동화, 2 = 터보칩, 3 = 부스터, 4 = 워프코어
     pub gear: u8,
     /// 가진 가구(비트 i = FURNITURE[i])
-    pub furniture: u8,
+    pub furniture: u16,
     pub wins: u16,
     pub races: u16,
     pub jobs: u16,
+    /// 은행에 맡긴 예금(현금과 따로 센다)
+    pub deposit: i64,
+    /// 은행에서 빌린 대출 잔액(상환 전)
+    pub loan: i64,
 }
 
 impl Wallet {
@@ -93,15 +166,17 @@ impl Wallet {
             wins: 0,
             races: 0,
             jobs: 0,
+            deposit: 0,
+            loan: 0,
         }
     }
 
     pub fn house_name(&self) -> &'static str {
-        HOUSE_NAMES[(self.house.clamp(1, 4) - 1) as usize]
+        HOUSE_NAMES[(self.house.clamp(1, 10) - 1) as usize]
     }
 
     pub fn gear_name(&self) -> &'static str {
-        GEAR_NAMES[self.gear.min(3) as usize]
+        GEAR_NAMES[self.gear.min(4) as usize]
     }
 
     pub fn has(&self, item: usize) -> bool {
@@ -109,26 +184,26 @@ impl Wallet {
     }
 
     pub fn furniture_count(&self) -> u32 {
-        (self.furniture & 0x3f).count_ones()
+        (self.furniture & 0x0fff).count_ones()
     }
 
     /// 지금 집에 더 들일 수 있는 가구 수.
     pub fn room_left(&self) -> u32 {
-        HOUSE_ROOM[(self.house.clamp(1, 4) - 1) as usize].saturating_sub(self.furniture_count())
+        HOUSE_ROOM[(self.house.clamp(1, 10) - 1) as usize].saturating_sub(self.furniture_count())
     }
 
-    /// 다음 집 단계의 값(저택이면 None).
+    /// 다음 집 단계의 값(스마트 타워면 None).
     pub fn next_house_cost(&self) -> Option<i64> {
-        if self.house >= 4 {
+        if self.house >= 10 {
             None
         } else {
-            Some(HOUSE_COST[self.house.clamp(1, 3) as usize])
+            Some(HOUSE_COST[self.house.clamp(1, 9) as usize])
         }
     }
 
-    /// 다음 장비의 값(부스터면 None).
+    /// 다음 장비의 값(워프코어면 None).
     pub fn next_gear_cost(&self) -> Option<i64> {
-        if self.gear >= 3 {
+        if self.gear >= 4 {
             None
         } else {
             Some(GEAR_COST[self.gear as usize + 1])
@@ -154,16 +229,21 @@ impl Wallet {
 
     /// 장비가 올려 주는 트랙 속도 보너스.
     pub fn speed_bonus(&self) -> f32 {
-        GEAR_SPEED[self.gear.min(3) as usize]
+        GEAR_SPEED[self.gear.min(4) as usize]
+    }
+
+    /// 현금 + 예금 − 대출. (집·장비·가구 값은 빼고)
+    pub fn liquid(&self) -> i64 {
+        self.money + self.deposit - self.loan
     }
 
     /// 집·장비·가구 값까지 더한 자산 — 순위표에 쓴다.
     pub fn worth(&self) -> i64 {
-        let mut v = self.money;
-        for t in 1..self.house.clamp(1, 4) as usize {
+        let mut v = self.liquid();
+        for t in 1..self.house.clamp(1, 10) as usize {
             v += HOUSE_COST[t];
         }
-        for g in 1..=self.gear.min(3) as usize {
+        for g in 1..=self.gear.min(4) as usize {
             v += GEAR_COST[g];
         }
         for (i, f) in FURNITURE.iter().enumerate() {
@@ -477,19 +557,35 @@ pub fn shop_urge(key: &str) -> f32 {
     }
 }
 
-/// 성격별 카페 사랑.
+/// 성격별 카페 사랑 — v1.4.2 에서는 카페 쏠림을 줄이려고 조금 낮췄다.
 pub fn cafe_urge(key: &str) -> f32 {
     match key {
-        "affectionate" => 1.5,
-        "caring" => 1.3,
-        "easygoing" => 1.25,
-        "curious" => 1.1,
+        "affectionate" => 1.1,
+        "caring" => 0.95,
+        "easygoing" => 0.9,
+        "curious" => 0.8,
+        "hungry" => 0.75,
+        "lively" => 0.65,
+        "sleepy" => 0.65,
+        "timid" => 0.5,
+        "mischief" => 0.55,
+        _ => 0.45, // strict
+    }
+}
+
+/// 성격별 마트·집 꾸미기 사랑 — 카페 대신 마트·가구점으로 발길을 돌린다.
+pub fn home_urge(key: &str) -> f32 {
+    match key {
+        "caring" => 1.5,
+        "easygoing" => 1.4,
+        "sleepy" => 1.3,
+        "timid" => 1.2,
+        "strict" => 1.2,
+        "affectionate" => 1.1,
+        "curious" => 1.05,
         "hungry" => 1.0,
-        "lively" => 0.9,
-        "sleepy" => 0.9,
-        "timid" => 0.7,
-        "mischief" => 0.8,
-        _ => 0.6, // strict
+        "lively" => 0.95,
+        _ => 0.9, // mischief
     }
 }
 
@@ -519,6 +615,8 @@ pub enum Purchase {
     Furniture(u8),
     Food(u8),
     Drink(u8),
+    /// 마트에서 사는 취미용품
+    Hobby(u8),
     /// 충전소에서 배터리를 가득 채운다
     Charge,
 }
@@ -526,22 +624,24 @@ pub enum Purchase {
 impl Purchase {
     pub fn name(self) -> &'static str {
         match self {
-            Purchase::Gear(g) => GEAR_NAMES[g.min(3) as usize],
-            Purchase::House(h) => HOUSE_NAMES[(h.clamp(1, 4) - 1) as usize],
+            Purchase::Gear(g) => GEAR_NAMES[g.min(4) as usize],
+            Purchase::House(h) => HOUSE_NAMES[(h.clamp(1, 10) - 1) as usize],
             Purchase::Furniture(f) => FURNITURE[(f as usize).min(FURNITURE.len() - 1)].0,
             Purchase::Food(f) => FOODS[(f as usize).min(FOODS.len() - 1)].0,
             Purchase::Drink(d) => DRINKS[(d as usize).min(DRINKS.len() - 1)].0,
+            Purchase::Hobby(h) => HOBBIES[(h as usize).min(HOBBIES.len() - 1)].0,
             Purchase::Charge => "배터리 충전",
         }
     }
 
     pub fn price(self) -> i64 {
         match self {
-            Purchase::Gear(g) => GEAR_COST[g.min(3) as usize],
-            Purchase::House(h) => HOUSE_COST[(h.clamp(1, 4) - 1) as usize],
+            Purchase::Gear(g) => GEAR_COST[g.min(4) as usize],
+            Purchase::House(h) => HOUSE_COST[(h.clamp(1, 10) - 1) as usize],
             Purchase::Furniture(f) => FURNITURE[(f as usize).min(FURNITURE.len() - 1)].2,
             Purchase::Food(f) => FOODS[(f as usize).min(FOODS.len() - 1)].1,
             Purchase::Drink(d) => DRINKS[(d as usize).min(DRINKS.len() - 1)].1,
+            Purchase::Hobby(h) => HOBBIES[(h as usize).min(HOBBIES.len() - 1)].1,
             Purchase::Charge => CHARGE_PRICE,
         }
     }
@@ -553,6 +653,7 @@ impl Purchase {
             Purchase::House(_) => 1,
             Purchase::Furniture(_) => 2,
             Purchase::Food(_) => 3,
+            Purchase::Hobby(_) => 3,
             Purchase::Drink(_) => 4,
             Purchase::Charge => 5,
         }
@@ -561,10 +662,10 @@ impl Purchase {
     /// 지갑에 반영한다(돈은 부르는 쪽이 옮긴다).
     pub fn apply(self, w: &mut Wallet) {
         match self {
-            Purchase::Gear(g) => w.gear = g.min(3),
-            Purchase::House(h) => w.house = h.clamp(1, 4),
+            Purchase::Gear(g) => w.gear = g.min(4),
+            Purchase::House(h) => w.house = h.clamp(1, 10),
             Purchase::Furniture(f) => w.furniture |= 1 << (f as usize).min(FURNITURE.len() - 1),
-            Purchase::Food(_) | Purchase::Drink(_) | Purchase::Charge => {}
+            Purchase::Food(_) | Purchase::Drink(_) | Purchase::Hobby(_) | Purchase::Charge => {}
         }
     }
 
@@ -573,6 +674,16 @@ impl Purchase {
         match self {
             Purchase::Food(f) => FOODS[(f as usize).min(FOODS.len() - 1)].2,
             Purchase::Drink(_) => 0.08,
+            Purchase::Hobby(h) => HOBBIES[(h as usize).min(HOBBIES.len() - 1)].2,
+            _ => 0.0,
+        }
+    }
+
+    /// 사면 기분이 얼마나 좋아지는가(0..1) — 대부분은 0.
+    pub fn joy(self) -> f32 {
+        match self {
+            Purchase::Hobby(h) => HOBBIES[(h as usize).min(HOBBIES.len() - 1)].3,
+            Purchase::Furniture(_) => 0.12,
             _ => 0.0,
         }
     }
@@ -584,7 +695,7 @@ pub fn plan_purchase(w: &Wallet, reserve: i64) -> Option<Purchase> {
     let gear = w
         .next_gear_cost()
         .filter(|&p| afford(p))
-        .map(|_| (w.gear as f32, Purchase::Gear(w.gear + 1)));
+        .map(|_| (w.gear as f32 * 0.9, Purchase::Gear(w.gear + 1)));
     let house = w
         .next_house_cost()
         .filter(|&p| afford(p))
@@ -606,7 +717,17 @@ pub fn plan_snack(w: &Wallet, energy: f32) -> Option<Purchase> {
     if energy > 0.8 {
         return None;
     }
-    let pick = if energy < 0.45 { 2 } else if energy < 0.62 { 1 } else { 0 };
+    let pick = if energy < 0.3 {
+        5
+    } else if energy < 0.45 {
+        2
+    } else if energy < 0.55 {
+        1
+    } else if energy < 0.65 {
+        3
+    } else {
+        0
+    };
     let p = Purchase::Food(pick);
     (w.money - p.price() >= RESERVE / 4).then_some(p)
 }
@@ -615,6 +736,12 @@ pub fn plan_snack(w: &Wallet, energy: f32) -> Option<Purchase> {
 pub fn plan_drink(w: &Wallet, id: usize) -> Option<Purchase> {
     let p = Purchase::Drink((id % DRINKS.len()) as u8);
     (w.money - p.price() >= RESERVE / 4).then_some(p)
+}
+
+/// 마트에서 살 취미용품 — 기분이 처져 있을 때 하나 산다.
+pub fn plan_hobby(w: &Wallet, id: usize) -> Option<Purchase> {
+    let p = Purchase::Hobby((id % HOBBIES.len()) as u8);
+    (w.money - p.price() >= RESERVE / 3).then_some(p)
 }
 
 /// 지쳤을 때 어떻게 기운을 되찾을까 — 집에서 쉬기 · 마트에서 먹기 · 충전소에서 충전.
@@ -683,6 +810,10 @@ pub enum Job {
     Park,
     /// 트랙 정비 — 심판이 준다
     Track,
+    /// 협동조합 공장 생산 라인 — 공장 금고가 준다
+    Factory,
+    /// 상점 계산대 돕기 — 상인이 준다(자발적 알바)
+    ShopHelp,
 }
 
 impl Job {
@@ -690,7 +821,9 @@ impl Job {
         match k {
             0 => Job::Delivery,
             1 => Job::Park,
-            _ => Job::Track,
+            2 => Job::Track,
+            3 => Job::Factory,
+            _ => Job::ShopHelp,
         }
     }
 
@@ -699,6 +832,8 @@ impl Job {
             Job::Delivery => 0,
             Job::Park => 1,
             Job::Track => 2,
+            Job::Factory => 3,
+            Job::ShopHelp => 4,
         }
     }
 
@@ -707,61 +842,216 @@ impl Job {
             Job::Delivery => "상가 배달 알바",
             Job::Park => "공원 정리 알바",
             Job::Track => "트랙 정비 알바",
+            Job::Factory => "협동조합 공장 알바",
+            Job::ShopHelp => "상점 계산대 알바",
         }
     }
 
-    /// 품삯을 주는 쪽 — true 면 심판, false 면 상인.
-    pub fn paid_by_referee(self) -> bool {
-        self == Job::Track
+    /// 품삯을 주는 쪽 — 공장 일은 공장 금고, 나머지는 심판·상인.
+    pub fn paid_by(self) -> Payer {
+        match self {
+            Job::Track => Payer::Referee,
+            Job::Factory => Payer::Factory,
+            _ => Payer::Merchant,
+        }
+    }
+
+    /// 자발적으로 나서는 일(더 벌고 싶을 때)인가 — 품삯이 조금 더 크다.
+    pub fn side(self) -> bool {
+        matches!(self, Job::Factory | Job::ShopHelp)
+    }
+
+    pub fn pay(self) -> i64 {
+        if self.side() {
+            SIDE_JOB_PAY
+        } else {
+            JOB_PAY
+        }
     }
 }
 
-/// 품삯 출처. 고용주에게 돈이 없으면 다른 고용주가, 둘 다 없으면 마을 지원금.
+/// 품삯 출처. 고용주에게 돈이 없으면 다른 고용주가, 모두 없으면 마을 지원금.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Payer {
     Referee,
     Merchant,
-    /// 마을 지원금 — 둘 다 바닥일 때만(새로 생기는 돈)
+    Factory,
+    Bank,
+    /// 마을 지원금 — 모두 바닥일 때만(새로 생기는 돈)
     Support,
 }
 
-/// 누가 품삯을 낼지 정한다. 고용주는 품삯을 주고도 `RESERVE` 를 남겨야 한다.
-pub fn wage_payer(job: Job, referee_money: i64, merchant_money: i64) -> Payer {
-    let can = |m: i64| m - JOB_PAY >= RESERVE;
-    let first = if job.paid_by_referee() { Payer::Referee } else { Payer::Merchant };
-    let money = |p: Payer| match p {
-        Payer::Referee => referee_money,
-        _ => merchant_money,
-    };
-    let second = if first == Payer::Referee { Payer::Merchant } else { Payer::Referee };
-    if can(money(first)) {
-        first
-    } else if can(money(second)) {
-        second
-    } else {
-        Payer::Support
+/// 마을 금고 네 곳의 잔고 — 품삯을 낼 수 있는 곳을 고른다.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Vaults {
+    pub referee: i64,
+    pub merchant: i64,
+    pub factory: i64,
+    pub bank: i64,
+}
+
+impl Vaults {
+    pub fn get(&self, p: Payer) -> i64 {
+        match p {
+            Payer::Referee => self.referee,
+            Payer::Merchant => self.merchant,
+            Payer::Factory => self.factory,
+            Payer::Bank => self.bank,
+            Payer::Support => 0,
+        }
     }
 }
 
+/// 누가 품삯을 낼지 정한다. 고용주는 품삯을 주고도 `RESERVE` 를 남겨야 한다.
+pub fn wage_payer(job: Job, v: &Vaults) -> Payer {
+    let pay = job.pay();
+    let can = |p: Payer| v.get(p) - pay >= RESERVE;
+    let first = job.paid_by();
+    if can(first) {
+        return first;
+    }
+    // 다른 고용주가 대신 준다 — 심판 → 상인 → 공장 → 은행 순.
+    for p in [Payer::Merchant, Payer::Referee, Payer::Factory, Payer::Bank] {
+        if p != first && can(p) {
+            return p;
+        }
+    }
+    Payer::Support
+}
+
 /// 어떤 알바를 할까 — 돈이 많은 고용주 쪽 일이 더 자주 난다.
-pub fn pick_job(roll: f32, referee_money: i64, merchant_money: i64) -> Job {
-    let total = (referee_money + merchant_money).max(1) as f32;
-    let track_share = (referee_money as f32 / total).clamp(0.15, 0.7);
+pub fn pick_job(roll: f32, v: &Vaults) -> Job {
+    let total = (v.referee + v.merchant + v.factory).max(1) as f32;
+    let track_share = (v.referee as f32 / total).clamp(0.12, 0.55);
+    let factory_share = (v.factory as f32 / total).clamp(0.12, 0.55);
     if roll < track_share {
         Job::Track
-    } else if roll < track_share + (1.0 - track_share) * 0.55 {
+    } else if roll < track_share + factory_share {
+        Job::Factory
+    } else if roll < track_share + factory_share + (1.0 - track_share - factory_share) * 0.55 {
         Job::Delivery
     } else {
         Job::Park
     }
 }
 
+/// 더 벌고 싶은 로봇이 스스로 공장·상점 알바에 나설지 — 생활비가 빠듯하거나
+/// 야망(활발·깐깐·먹보)이 큰 성격이 기운이 좋을 때.
+pub fn wants_side_job(money: i64, energy: f32, key: &str, roll: f32) -> bool {
+    if energy < 0.4 {
+        return false;
+    }
+    let ambition = match key {
+        "lively" => 0.95,
+        "strict" => 0.9,
+        "hungry" => 0.85,
+        "mischief" => 0.7,
+        "curious" => 0.6,
+        "caring" => 0.5,
+        "affectionate" => 0.45,
+        "easygoing" => 0.35,
+        "timid" => 0.3,
+        _ => 0.25,
+    };
+    let thin = if money < START_MONEY / 2 { 1.0 } else { 0.0 };
+    roll < 0.012 * ambition + 0.02 * thin
+}
+
+// ---------------------------------------------------------------- 협동조합 공장
+
+/// 상가 판매 대금을 상인 수수료와 공장 금고 몫으로 나눈다(합이 정확히 price).
+pub fn factory_split(price: i64) -> (i64, i64) {
+    let price = price.max(0);
+    let fee = price * FACTORY_FEE_BPS / 10_000;
+    (fee, price - fee)
+}
+
+/// 공장 금고가 목표액을 넘었으면 로봇 수만큼 나눠 줄 몫을 돌려준다.
+/// (나눗셈 끝전은 금고에 남겨 한 푼도 새지 않는다.)
+pub fn dividend(vault: i64, receivers: usize) -> Option<(i64, i64)> {
+    if receivers == 0 || vault < FACTORY_VAULT_GOAL {
+        return None;
+    }
+    let per = vault / receivers as i64;
+    if per <= 0 {
+        return None;
+    }
+    Some((per, per * receivers as i64))
+}
+
+// ---------------------------------------------------------------- 마을 은행
+
+/// 예금 이자 — 은행 자본에서 낸다(없으면 0). `bps` 는 지급 주기 이자율.
+pub fn deposit_interest(deposit: i64, bps: i64) -> i64 {
+    (deposit.max(0) * bps / 10_000).max(0)
+}
+
+/// 대출 상환액 — 원금 + 이자(이자도 은행 자본으로 간다).
+pub fn loan_due(loan: i64) -> i64 {
+    let l = loan.max(0);
+    l + l * LOAN_RATE_BPS / 10_000
+}
+
+/// 일부만 갚을 때의 상환액 — 갚는 원금에 붙는 이자까지.
+pub fn loan_due_share(loan: i64, principal: i64) -> i64 {
+    let p = principal.clamp(0, loan.max(0));
+    p + p * LOAN_RATE_BPS / 10_000
+}
+
+/// 은행에 예금할 만한가 — 현금이 넉넉하고 예금이 현금의 절반보다 적을 때.
+pub fn plan_deposit(w: &Wallet) -> Option<i64> {
+    let spare = w.money - RESERVE * 3;
+    if spare < DEPOSIT_MIN || w.deposit * 2 >= w.money {
+        return None;
+    }
+    Some((spare * 45 / 100).max(DEPOSIT_MIN).min(spare))
+}
+
+/// 다음에 사고 싶은 큰 살림의 값 — 돈이 모자라도 계획은 세운다(대출 판단용).
+pub fn next_goal(w: &Wallet) -> Option<i64> {
+    let gear = w.next_gear_cost().map(|p| (w.gear as f32 * 0.9, p));
+    let house = w.next_house_cost().map(|p| ((w.house - 1) as f32, p));
+    let furniture = w
+        .next_furniture()
+        .map(|i| (w.furniture_count() as f32 * 0.5, FURNITURE[i].2));
+    [gear, house, furniture]
+        .into_iter()
+        .flatten()
+        .min_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal))
+        .map(|(_, p)| p)
+}
+
+/// 대출이 필요한가 — 사고 싶은 살림 값에 현금이 모자랄 때.
+pub fn plan_loan(w: &Wallet, reserve: i64) -> Option<i64> {
+    if w.loan > 0 || w.loan >= LOAN_MAX {
+        return None;
+    }
+    let need = next_goal(w)?;
+    let short = need + reserve - w.money;
+    if short < LOAN_MIN {
+        return None;
+    }
+    Some((short + LOAN_MIN / 2).min(LOAN_MAX))
+}
+
+/// 빚을 갚을 수 있는가 — 생활비를 남기고도 넉넉할 때.
+pub fn plan_repay(w: &Wallet) -> Option<i64> {
+    if w.loan <= 0 {
+        return None;
+    }
+    let spare = w.money - RESERVE * 4;
+    if spare < LOAN_MIN / 2 {
+        return None;
+    }
+    Some(spare.min(w.loan))
+}
+
 // ---------------------------------------------------------------- 트랙 속도
 
-/// 처음 속도(m/s) — 성격 속도·장비·기운으로 정해진다. 한 바퀴(약 138 m)에 25~38초.
+/// 처음 속도(m/s) — 성격 속도·장비·기운으로 정해진다. 한 바퀴(약 96 m)에 13~30초.
 pub fn race_speed(design_speed: f32, gear: u8, energy: f32) -> f32 {
     let base = 3.6 + design_speed.clamp(0.0, 1.0) * 1.8;
-    let gear_bonus = 1.0 + GEAR_SPEED[gear.min(3) as usize];
+    let gear_bonus = 1.0 + GEAR_SPEED[gear.min(4) as usize];
     let energy_bonus = (energy.clamp(0.0, 1.0) - 0.4).max(0.0) * 0.6;
     base * gear_bonus + energy_bonus
 }
@@ -797,6 +1087,16 @@ pub enum DealKind {
     Job,
     /// 마을 지원금
     Support,
+    /// 상가 판매 대금 중 공장 몫(공장 금고 → who 아님, 장부용)
+    Factory,
+    /// 협동조합 배당 (공장 금고 → who)
+    Dividend,
+    /// 은행 예금·출금 (who ↔ 은행)
+    Deposit,
+    /// 예금 이자 (은행 → who)
+    Interest,
+    /// 대출·상환 (은행 ↔ who)
+    Loan,
 }
 
 impl DealKind {
@@ -807,6 +1107,11 @@ impl DealKind {
             DealKind::Cheer => "cheer",
             DealKind::Job => "job",
             DealKind::Support => "support",
+            DealKind::Factory => "factory",
+            DealKind::Dividend => "dividend",
+            DealKind::Deposit => "deposit",
+            DealKind::Interest => "interest",
+            DealKind::Loan => "loan",
         }
     }
 
@@ -816,7 +1121,12 @@ impl DealKind {
             1 => DealKind::Race,
             2 => DealKind::Cheer,
             3 => DealKind::Job,
-            _ => DealKind::Support,
+            4 => DealKind::Support,
+            5 => DealKind::Factory,
+            6 => DealKind::Dividend,
+            7 => DealKind::Deposit,
+            8 => DealKind::Interest,
+            _ => DealKind::Loan,
         }
     }
 
@@ -827,7 +1137,17 @@ impl DealKind {
             DealKind::Cheer => 2,
             DealKind::Job => 3,
             DealKind::Support => 4,
+            DealKind::Factory => 5,
+            DealKind::Dividend => 6,
+            DealKind::Deposit => 7,
+            DealKind::Interest => 8,
+            DealKind::Loan => 9,
         }
+    }
+
+    /// 장부 카드에서 '큰 거래'로 묶어 보여 줄 종류인가.
+    pub fn major(self) -> bool {
+        !matches!(self, DealKind::Buy)
     }
 }
 
@@ -850,7 +1170,7 @@ pub struct Deal {
 }
 
 /// 장부를 몇 줄까지 들고 있을지(저장도 이만큼).
-pub const LEDGER_KEEP: usize = 80;
+pub const LEDGER_KEEP: usize = 120;
 
 /// 가게별 장사 기록.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -969,10 +1289,10 @@ mod tests {
     }
 
     #[test]
-    fn shopping_raises_gear_house_and_furniture_in_turn_without_going_broke() {
-        let mut w = Wallet::new(30_000_000);
+    fn shopping_walks_a_house_all_the_way_to_ten_and_keeps_the_reserve() {
+        let mut w = Wallet::new(120_000_000);
         let mut bought = Vec::new();
-        for _ in 0..20 {
+        for _ in 0..80 {
             let Some(p) = plan_purchase(&w, RESERVE) else { break };
             assert!(w.money - p.price() >= RESERVE, "생활비를 남겨야 한다");
             w.money -= p.price();
@@ -980,22 +1300,38 @@ mod tests {
             bought.push(p.name());
         }
         // 장비·집·가구가 골고루 오른다 — 한쪽만 먼저 다 사지 않는다.
-        assert_eq!(&bought[..3], &["운동화", "2층집", "침대"], "{bought:?}");
-        assert_eq!(w.gear, 3);
-        assert_eq!(w.house, 4);
-        assert_eq!(w.furniture_count(), 6, "저택에는 가구 6개가 다 들어간다");
-        assert!(w.money > 0);
+        assert_eq!(&bought[..3], &["운동화", "오두막", "침대"], "{bought:?}");
+        assert_eq!(w.gear, 4, "워프코어까지");
+        assert_eq!(w.house, 10, "스마트 타워까지");
+        assert_eq!(w.furniture_count(), 12, "마지막 집에는 가구 12개가 다 들어간다");
+        assert!(w.money >= RESERVE);
         assert_eq!(plan_purchase(&w, RESERVE), None, "다 사면 더 안 산다");
+    }
+
+    #[test]
+    fn house_tiers_ten_have_rising_cost_and_room() {
+        assert_eq!(HOUSE_NAMES.len(), 10);
+        assert_eq!(HOUSE_NAMES[0], "텐트");
+        assert_eq!(HOUSE_NAMES[9], "스마트 타워");
+        for i in 1..10 {
+            assert!(HOUSE_COST[i] > HOUSE_COST[i - 1], "{i}");
+            assert!(HOUSE_ROOM[i] > HOUSE_ROOM[i - 1], "{i}");
+        }
+        let mut w = Wallet::new(START_MONEY);
+        w.house = 10;
+        assert_eq!(w.house_name(), "스마트 타워");
+        assert_eq!(w.next_house_cost(), None);
+        assert_eq!(HOUSE_ROOM[9], 12);
     }
 
     #[test]
     fn a_small_house_has_room_for_only_a_little_furniture() {
         let mut w = Wallet::new(START_MONEY);
         w.furniture = 0b11; // 침대·화분
-        assert_eq!(w.room_left(), 0, "오두막은 가구 두 개");
+        assert_eq!(w.room_left(), 0, "텐트는 가구 두 개");
         assert_eq!(w.next_furniture(), None);
         w.house = 2;
-        assert_eq!(w.next_furniture(), Some(2), "2층집이면 책장을 들인다");
+        assert_eq!(w.next_furniture(), Some(2), "오두막이면 책장을 들인다");
         assert!(w.worth() > START_MONEY);
     }
 
@@ -1008,40 +1344,65 @@ mod tests {
     }
 
     #[test]
-    fn snacks_and_drinks_are_cheap_and_restore_energy() {
+    fn snacks_drinks_and_hobbies_are_spread_across_the_mart() {
         let w = Wallet::new(START_MONEY);
         assert_eq!(plan_snack(&w, 0.95), None, "배부르면 안 산다");
         let big = plan_snack(&w, 0.2).unwrap();
         let small = plan_snack(&w, 0.65).unwrap();
         assert!(big.energy() > small.energy());
         assert_eq!(big.shop(), 3);
+        assert_eq!(plan_snack(&w, 0.35).unwrap().name(), "과일 바구니");
         let d = plan_drink(&w, 7).unwrap();
         assert_eq!(d.shop(), 4);
         assert!(d.price() < 10_000);
+        let h = plan_hobby(&w, 2).unwrap();
+        assert_eq!(h.shop(), 3, "취미용품은 마트에서");
+        assert!(h.joy() > 0.0);
+        // 카페 쏠림 완화 — 마트·가구·집 쪽 성향이 카페보다 세다.
+        for key in ["caring", "easygoing", "strict", "hungry"] {
+            assert!(home_urge(key) >= cafe_urge(key), "{key}");
+        }
+        assert!(FOODS.len() >= 6 && DRINKS.len() >= 6 && HOBBIES.len() >= 6 && FURNITURE.len() >= 12);
     }
 
     #[test]
-    fn wages_come_from_the_employer_and_support_only_when_both_are_broke() {
-        assert_eq!(wage_payer(Job::Track, 3_000_000, 3_000_000), Payer::Referee);
-        assert_eq!(wage_payer(Job::Delivery, 3_000_000, 3_000_000), Payer::Merchant);
+    fn wages_come_from_the_employer_and_support_only_when_all_are_broke() {
+        let rich = Vaults { referee: 3_000_000, merchant: 3_000_000, factory: 3_000_000, bank: 3_000_000 };
+        assert_eq!(wage_payer(Job::Track, &rich), Payer::Referee);
+        assert_eq!(wage_payer(Job::Delivery, &rich), Payer::Merchant);
+        assert_eq!(wage_payer(Job::Factory, &rich), Payer::Factory);
         // 고용주가 바닥이면 다른 고용주가 낸다.
-        assert_eq!(wage_payer(Job::Track, 100_000, 3_000_000), Payer::Merchant);
-        assert_eq!(wage_payer(Job::Park, 3_000_000, 100_000), Payer::Referee);
-        assert_eq!(wage_payer(Job::Park, 100_000, 100_000), Payer::Support);
+        let dry = Vaults { referee: 100_000, merchant: 3_000_000, factory: 0, bank: 0 };
+        assert_eq!(wage_payer(Job::Track, &dry), Payer::Merchant);
+        assert_eq!(wage_payer(Job::Park, &Vaults { referee: 3_000_000, merchant: 100_000, factory: 0, bank: 0 }), Payer::Referee);
+        assert_eq!(wage_payer(Job::Park, &Vaults::default()), Payer::Support);
         // 돈 많은 고용주의 일이 더 자주 난다.
-        let rich_ref = (0..100).filter(|k| pick_job(*k as f32 / 100.0, 9_000_000, 1_000_000) == Job::Track).count();
-        let poor_ref = (0..100).filter(|k| pick_job(*k as f32 / 100.0, 1_000_000, 9_000_000) == Job::Track).count();
+        let rich_ref = (0..100).filter(|k| pick_job(*k as f32 / 100.0, &rich) == Job::Track).count();
+        let poor_ref = (0..100)
+            .filter(|k| pick_job(*k as f32 / 100.0, &Vaults { referee: 1, merchant: 9_000_000, factory: 0, bank: 0 }) == Job::Track)
+            .count();
         assert!(rich_ref > poor_ref, "{rich_ref} {poor_ref}");
+        assert!(Job::Factory.pay() > Job::Delivery.pay(), "공장 알바는 품삯이 조금 더 크다");
+    }
+
+    #[test]
+    fn ambitious_robots_take_side_jobs_when_they_want_more() {
+        assert!(wants_side_job(3_000_000, 0.9, "lively", 0.001));
+        assert!(!wants_side_job(3_000_000, 0.2, "lively", 0.001), "기운이 없으면 안 나선다");
+        assert!(!wants_side_job(START_MONEY, 0.9, "sleepy", 0.5));
+        let thin = (0..1000).filter(|k| wants_side_job(200_000, 0.9, "caring", *k as f32 / 1000.0)).count();
+        let rich = (0..1000).filter(|k| wants_side_job(START_MONEY, 0.9, "caring", *k as f32 / 1000.0)).count();
+        assert!(thin > rich, "{thin} {rich}");
     }
 
     #[test]
     fn a_lap_takes_fifteen_to_thirty_seconds() {
-        for (spd, gear, energy) in [(0.2, 0, 0.3), (0.85, 3, 1.0), (0.5, 1, 0.7)] {
+        for (spd, gear, energy) in [(0.2, 0, 0.3), (0.85, 4, 1.0), (0.5, 1, 0.7)] {
             let v = race_speed(spd, gear, energy);
             let lap = LAP_LENGTH / v;
             assert!((13.0..30.0).contains(&lap), "{spd} {gear}: {lap}s");
         }
-        assert!(race_speed(0.5, 3, 0.8) > race_speed(0.5, 0, 0.8));
+        assert!(race_speed(0.5, 4, 0.8) > race_speed(0.5, 0, 0.8));
     }
 
     #[test]
@@ -1087,10 +1448,81 @@ mod tests {
         assert_eq!(Purchase::House(2).shop(), 1);
         assert_eq!(Purchase::Furniture(0).shop(), 2);
         assert_eq!(Purchase::Furniture(4).name(), "TV");
-        assert_eq!(Purchase::House(2).price(), 1_000_000);
+        assert_eq!(Purchase::House(2).price(), 400_000);
+        assert_eq!(Purchase::House(10).price(), 22_000_000);
+        assert_eq!(Purchase::Hobby(1).shop(), 3);
         let mut w = Wallet::new(START_MONEY);
-        Purchase::Furniture(5).apply(&mut w);
-        assert!(w.has(5));
+        Purchase::Furniture(11).apply(&mut w);
+        assert!(w.has(11), "12번째 가구도 들어간다");
+        assert_eq!(w.furniture_count(), 1);
+    }
+
+    #[test]
+    fn shop_money_is_split_between_the_merchant_and_the_coop_factory() {
+        let (fee, pot) = factory_split(1_000_000);
+        assert_eq!(fee + pot, 1_000_000, "한 푼도 새지 않는다");
+        assert_eq!(fee, 180_000, "상인은 18%만");
+        assert_eq!(pot, 820_000, "나머지 82%는 공장 금고로");
+        let (f2, p2) = factory_split(8_000);
+        assert_eq!(f2 + p2, 8_000);
+        assert!(p2 > 0);
+    }
+
+    #[test]
+    fn the_factory_pays_dividends_that_add_up_to_the_vault_share() {
+        assert_eq!(dividend(100_000, 15), None, "금고가 모자라면 배당 없음");
+        let (per, total) = dividend(1_500_000, 15).expect("배당");
+        assert_eq!(per, 100_000);
+        assert_eq!(total, 1_500_000);
+        assert!(total <= 1_500_000);
+        // 끝전은 금고에 남는다.
+        let (per, total) = dividend(1_500_001, 15).expect("배당");
+        assert_eq!(per, 100_000);
+        assert_eq!(total, 1_500_000);
+        assert_eq!(dividend(2_000_000, 0), None);
+    }
+
+    #[test]
+    fn the_bank_lends_only_what_is_missing_and_charges_interest() {
+        let mut w = Wallet::new(700_000); // 집 값 400,000? 다음 집(오두막) 400,000 — 모자라지 않다
+        assert_eq!(plan_loan(&w, RESERVE), None);
+        w.money = 500_000;
+        w.house = 1;
+        // 다음 집 값 400,000 + 생활비 400,000 - 현금 500,000 = 300,000 부족 → 최소 대출보다 작다
+        assert_eq!(plan_loan(&w, RESERVE), None);
+        // 장비·가구를 다 사 두면 다음 목표는 저택(14,000,000)
+        w.house = 8;
+        w.gear = 4;
+        w.furniture = 0x0fff;
+        w.money = 3_000_000;
+        let amount = plan_loan(&w, RESERVE).expect("대출");
+        assert!(amount >= LOAN_MIN && amount <= LOAN_MAX);
+        w.loan = amount;
+        assert!(loan_due(amount) > amount, "이자가 붙는다");
+        assert!(plan_loan(&w, RESERVE).is_none(), "이미 빚이 있으면 더 안 빌린다");
+        // 상환
+        w.money = 4_000_000;
+        let repay = plan_repay(&w).expect("상환");
+        assert!(repay > 0 && repay <= w.loan);
+        w.money = 500_000;
+        assert_eq!(plan_repay(&w), None);
+    }
+
+    #[test]
+    fn deposits_earn_interest_and_leave_the_pocket() {
+        let mut w = Wallet::new(10_000_000);
+        let amount = plan_deposit(&w).expect("예금");
+        assert!(amount >= DEPOSIT_MIN);
+        w.money -= amount;
+        w.deposit += amount;
+        assert_eq!(w.liquid(), 10_000_000, "예금은 자산에서 사라지지 않는다");
+        let interest = deposit_interest(w.deposit, DEPOSIT_RATE_BPS);
+        assert!(interest > 0);
+        w.deposit += interest;
+        assert!(w.liquid() > 10_000_000);
+        // 현금이 적으면 예금하지 않는다.
+        let poor = Wallet::new(RESERVE);
+        assert_eq!(plan_deposit(&poor), None);
     }
 
     #[test]

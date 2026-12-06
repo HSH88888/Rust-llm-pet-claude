@@ -43,6 +43,9 @@ public final class WorldPet {
     public int wins;
     public int races;
     public int jobs;
+    /** v1.4.2 — 은행 예금·대출 */
+    public long deposit;
+    public long loan;
 
     // 화면 보간용(러스트 좌표로 부드럽게 따라간다)
     public float shownX;
@@ -82,6 +85,8 @@ public final class WorldPet {
         p.wins = MiniJson.i(m.get("wins"), 0);
         p.races = MiniJson.i(m.get("races"), 0);
         p.jobs = MiniJson.i(m.get("jobs"), 0);
+        p.deposit = MiniJson.l(m.get("deposit"), 0L);
+        p.loan = MiniJson.l(m.get("loan"), 0L);
         p.shownX = p.x;
         p.shownZ = p.z;
         p.shownYaw = p.yaw;
@@ -102,6 +107,7 @@ public final class WorldPet {
     public String roleLabel() {
         if ("referee".equals(role)) return "심판";
         if ("merchant".equals(role)) return "상인";
+        if ("banker".equals(role)) return "은행장";
         return "";
     }
 
@@ -122,7 +128,10 @@ public final class WorldPet {
 
     /** 살림 한 줄: "💰 1,024만 · 저택 · 부스터 · 3승/5전" */
     public String walletLine() {
-        return "💰 " + won(money) + " · " + houseName + " · " + gearName + " · " + record();
+        String s = "💰 " + won(money) + " · " + houseName + " · " + gearName + " · " + record();
+        if (deposit > 0) s += " · 예금 " + won(deposit);
+        if (loan > 0) s += " · 빚 " + won(loan);
+        return s;
     }
 
     /** 선택 정보 한 줄: "모모 · 다정형 · 위로·조금 · 단짝 코코" */

@@ -14,7 +14,7 @@ use std::sync::{Mutex, OnceLock};
 use crate::brain::PetBrain;
 use crate::json;
 use crate::states::{state, STATE_COUNT};
-use crate::world::{World, PET_COUNT};
+use crate::world::{World, VILLAGER_COUNT};
 
 pub type JniEnv = *const *const usize;
 type JObject = *mut c_void;
@@ -388,7 +388,7 @@ pub extern "system" fn Java_com_hsh88888_rustpet_NativePet_nativeWorldTeach(
     let pet = if pet_index < 0 {
         None
     } else {
-        Some(pet_index as usize % PET_COUNT)
+        Some(pet_index as usize % VILLAGER_COUNT)
     };
     let state = state_id.max(0) as usize % STATE_COUNT;
     json_guard!(env, with_session(handle, |s| {
@@ -407,7 +407,7 @@ pub extern "system" fn Java_com_hsh88888_rustpet_NativePet_nativeWorldVisit(
 ) -> JString {
     // 집 안 보기 — 그 로봇을 고르고 집으로 부른다.
     json_guard!(env, with_session(handle, |s| {
-        if pet_index >= 0 && (pet_index as usize) < PET_COUNT {
+        if pet_index >= 0 && (pet_index as usize) < VILLAGER_COUNT {
             let i = pet_index as usize;
             s.world.selected = i;
             s.world.call_home(i);
@@ -427,7 +427,7 @@ pub extern "system" fn Java_com_hsh88888_rustpet_NativePet_nativeWorldSelect(
         s.world.selected = if pet_index < 0 {
             s.world.selected
         } else {
-            pet_index as usize % PET_COUNT
+            pet_index as usize % VILLAGER_COUNT
         };
         json::world_json(&s.world)
     }))

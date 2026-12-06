@@ -1,17 +1,23 @@
-//! 마을 배치 `v1.4.1` — 땅·마을·상가 거리·트랙의 좌표를 **한 곳에서** 정한다.
+//! 마을 배치 `v1.4.2` — 땅·마을·상가 거리·트랙·협동조합 공장·마을 은행·신규 주거 단지의
+//! 좌표를 **한 곳에서** 정한다.
 //!
 //! 화면(pet3d.js)은 이 값을 [`layout_json`] 으로 받아 그리기만 한다. 그래서 러스트의 이동·충돌
 //! 판단과 화면의 구조물 위치가 어긋나지 않는다.
 //!
 //! 좌표 규약: 방위각 `a` 의 점은 `(x, z) = (sin a · r, cos a · r)` (집 방위각과 같은 규약).
+//! -z 가 북쪽(화면 위), +z 가 남쪽(화면 아래)이다.
 //!
 //! ```text
-//!   ┌──────────────────── 대지(둥근 사각형) ─────────────────────┐
-//!   │   ╭─────╮                                                  │
-//!   │   │ 타원 │  ←길→   ( 둥근 마을: 집 10채·공원·놀이터 )  ←길→  [상가 5칸]│
-//!   │   │ 트랙 │                                                  │
-//!   │   ╰─────╯                                                  │
-//!   └────────────────────────────────────────────────────────────┘
+//!   ┌──────────────────────── 대지(둥근 사각형) ─────────────────────────┐
+//!   │                          ┌──────────────┐                          │
+//!   │                          │ 협동조합 공장 │  (북동쪽, 큰 건물)        │
+//!   │   ╭─────╮                └──────────────┘                          │
+//!   │   │ 타원 │  ←길→  ( 둥근 마을: 집 10채·공원·놀이터 )  [상가 6칸]      │
+//!   │   │ 트랙 │                                        ┌────────┐        │
+//!   │   ╰─────╯                                        │마을 은행│        │
+//!   │                                                     └────────┘        │
+//!   │        ┌─────┬─────┬─────┬─────┬─────┐  ← 신규 주거 단지(남쪽)      │
+//!   └────────┴─────┴─────┴─────┴─────┴─────┴──────────────────────────────┘
 //! ```
 
 use std::f32::consts::{PI, TAU};
@@ -19,10 +25,10 @@ use std::sync::OnceLock;
 
 // ---------------------------------------------------------------- 대지
 
-/// 대지(둥근 사각형) — 왼쪽 트랙부터 오른쪽 상가까지.
+/// 대지(둥근 사각형) — 왼쪽 트랙부터 오른쪽 공장·은행, 아래 신규 주거 단지까지.
 pub const GROUND_X0: f32 = -48.0;
-pub const GROUND_X1: f32 = 29.0;
-pub const GROUND_Z: f32 = 23.5;
+pub const GROUND_X1: f32 = 42.0;
+pub const GROUND_Z: f32 = 30.0;
 pub const GROUND_CORNER: f32 = 8.0;
 /// 대지 가장자리에서 이만큼 안쪽까지만 걷는다.
 pub const WALK_MARGIN: f32 = 0.8;
@@ -70,6 +76,90 @@ pub const STREET_X1: f32 = 25.8;
 pub const STREET_Z: f32 = 10.2;
 /// 예전 이름 호환.
 pub const SHOP_STREET_ANGLE: f32 = EAST_GATE;
+
+// ---------------------------------------------------------------- 협동조합 공장(북동쪽)
+
+/// 공장 건물 중심 — 동쪽 상가 위(북동쪽) 넓은 마당.
+pub const FACTORY_CX: f32 = 33.5;
+pub const FACTORY_CZ: f32 = -16.5;
+/// 공장 몸체 반폭(x)·반깊이(z) — 안쪽은 열린 작업장이다.
+pub const FACTORY_HALF_W: f32 = 6.0;
+pub const FACTORY_HALF_D: f32 = 5.0;
+/// 공장 벽 두께과 문 폭(남쪽 정면 가운데).
+pub const WALL_T: f32 = 0.28;
+pub const FACTORY_DOOR: f32 = 3.6;
+/// 공장 정면이 바라보는 방위 — 남쪽(+z).
+pub const FACTORY_FACING: f32 = PI;
+
+/// 공장 안 작업 자리 — 컨베이어·기계·창고 앞.
+pub const FACTORY_SPOTS: [(f32, f32, &str); 5] = [
+    (29.6, -13.2, "conveyor"),
+    (31.6, -13.2, "conveyor"),
+    (34.6, -14.6, "machine"),
+    (37.2, -18.6, "warehouse"),
+    (33.5, -19.0, "packing"),
+];
+
+/// 공장 안 좌표인가(문 안쪽 작업장).
+pub fn factory_inside(x: f32, z: f32) -> bool {
+    (x - FACTORY_CX).abs() < FACTORY_HALF_W - 0.2 && (z - FACTORY_CZ).abs() < FACTORY_HALF_D - 0.2
+}
+
+/// 공장 문(남쪽 벽 가운데) 좌표와 안쪽으로 들어가는 방향.
+pub fn factory_door() -> (f32, f32) {
+    (FACTORY_CX, FACTORY_CZ + FACTORY_HALF_D)
+}
+
+// ---------------------------------------------------------------- 마을 은행(상가 아래)
+
+pub const BANK_CX: f32 = 31.5;
+pub const BANK_CZ: f32 = 15.0;
+pub const BANK_HALF_W: f32 = 4.2;
+pub const BANK_HALF_D: f32 = 3.2;
+pub const BANK_DOOR: f32 = 2.4;
+/// 은행 정면은 북쪽(-z) — 상가 거리 쪽을 본다.
+pub const BANK_FACING: f32 = 0.0;
+
+pub fn bank_inside(x: f32, z: f32) -> bool {
+    (x - BANK_CX).abs() < BANK_HALF_W - 0.2 && (z - BANK_CZ).abs() < BANK_HALF_D - 0.2
+}
+
+pub fn bank_door() -> (f32, f32) {
+    (BANK_CX, BANK_CZ - BANK_HALF_D)
+}
+
+/// 은행 창구 앞 줄서는 자리.
+pub fn bank_queue(k: usize) -> (f32, f32) {
+    (BANK_CX - 1.4 + 1.4 * (k.min(3)) as f32, BANK_CZ - 0.5)
+}
+
+/// 은행장이 서는 자리 — 창구 옆 데스크(손님이 들어오면 바로 보인다).
+pub fn bank_post() -> (f32, f32) {
+    (BANK_CX + 3.1, BANK_CZ + 0.3)
+}
+
+// ---------------------------------------------------------------- 신규 주거 단지(남쪽)
+
+/// 단지 집 수 — 심판·상인·은행장 + 새 이웃 둘, 그리고 예비 자리.
+pub const DISTRICT_COUNT: usize = 5;
+/// 앞으로 더 늘어날 로봇까지 받을 수 있는 자리 수.
+pub const DISTRICT_CAPACITY: usize = 8;
+/// 단지 집 중심 z(남쪽)와 집 사이 간격.
+pub const DISTRICT_Z: f32 = 25.0;
+pub const DISTRICT_STEP: f32 = 4.6;
+pub const DISTRICT_HALF_W: f32 = 1.55;
+pub const DISTRICT_HALF_D: f32 = 1.3;
+
+/// 단지 집 i 의 중심 — 가운데(x=12)를 기준으로 좌우로 늘어선다.
+pub fn district_center(i: usize) -> (f32, f32) {
+    (11.8 + (i.min(DISTRICT_COUNT - 1) as f32 - 2.0) * DISTRICT_STEP, DISTRICT_Z)
+}
+
+/// 단지 집 i 의 현관 앞(북쪽).
+pub fn district_stand(i: usize) -> (f32, f32) {
+    let (x, z) = district_center(i);
+    (x - 0.35, z - DISTRICT_HALF_D - 0.8)
+}
 
 // ---------------------------------------------------------------- 놀이터
 
@@ -360,6 +450,44 @@ pub struct Rect {
     pub half_d: f32,
 }
 
+/// 건물 외벽(문이 난 앞벽은 두 토막)을 만든다 — 화면과 충돌이 같은 목록을 쓴다.
+/// `angle` 은 Rect 규약(정면은 `(-sin a, -cos a)`). 안쪽은 비워 두어 로봇이 문으로 들어간다.
+fn shell_walls(cx: f32, cz: f32, half_w: f32, half_d: f32, door: f32, angle: f32, out: &mut Vec<Rect>) {
+    let t = WALL_T;
+    let (sa, ca) = angle.sin_cos();
+    let (fx, fz) = (-sa, -ca); // 정면
+    let (vx, vz) = (ca, -sa); // 정면의 오른쪽
+    // 옆벽 — 정면 방향으로 깊이 전체, 두께 t
+    for s in [-1.0f32, 1.0] {
+        out.push(Rect {
+            cx: cx + s * (half_w + t * 0.5) * vx,
+            cz: cz + s * (half_w + t * 0.5) * vz,
+            angle,
+            half_w: t * 0.5,
+            half_d,
+        });
+    }
+    // 뒤벽
+    out.push(Rect {
+        cx: cx - fx * (half_d + t * 0.5),
+        cz: cz - fz * (half_d + t * 0.5),
+        angle,
+        half_w: half_w + t,
+        half_d: t * 0.5,
+    });
+    // 앞벽 — 문을 가운데 비운 두 토막
+    let seg = (half_w - door * 0.5).max(0.4);
+    for s in [-1.0f32, 1.0] {
+        out.push(Rect {
+            cx: cx + fx * (half_d + t * 0.5) + s * (door * 0.5 + seg * 0.5) * vx,
+            cz: cz + fz * (half_d + t * 0.5) + s * (door * 0.5 + seg * 0.5) * vz,
+            angle,
+            half_w: seg * 0.5,
+            half_d: t * 0.5,
+        });
+    }
+}
+
 /// 마을 구조물 목록 — 화면과 충돌 판단이 같은 목록을 쓴다.
 pub struct Scenery {
     /// (x, z, 크기) 나무
@@ -431,9 +559,17 @@ pub fn scenery() -> &'static Scenery {
             x += 4.3;
             j += 1;
         }
-        for (x, z) in [(18.6, -15.5), (21.5, 14.0), (26.5, -14.0), (17.8, 17.5), (-19.5, 15.0), (-19.8, -15.5)] {
+        for (x, z) in [(18.6, -15.5), (21.5, 14.0), (17.8, 21.0), (-19.5, 15.0), (-19.8, -15.5), (39.9, 3.0), (8.0, -24.5)] {
             trees.push((x, z, 0.76));
         }
+        // 공장·은행·단지 둘레 가로수
+        for x in [3.0f32, 20.6] {
+            trees.push((x, DISTRICT_Z + 2.6, 0.62));
+        }
+        trees.push((27.2, 22.2, 0.7));
+        trees.push((36.2, 22.0, 0.64));
+        trees.push((40.2, -16.0, 0.66));
+        trees.push((26.0, -22.0, 0.64));
 
         // 가로등 — 산책로 8 + 마을 안 고리 + 트랙 둘레 10 + 상가 4
         let mut lamps = Vec::new();
@@ -461,6 +597,14 @@ pub fn scenery() -> &'static Scenery {
         }
         for z in [-9.4f32, 9.4] {
             lamps.push((STREET_X0 + 1.0, z));
+        }
+        // 공장·은행·신규 주거 단지 가로등
+        lamps.push((27.0, -10.8));
+        lamps.push((40.0, -10.8));
+        lamps.push((27.0, 6.0));
+        lamps.push((36.0, 6.0));
+        for k in 0..4 {
+            lamps.push((4.0 + k as f32 * 5.2, DISTRICT_Z - 3.4));
         }
 
         // 벤치 — 공원 4 + 산책로 4
@@ -492,7 +636,7 @@ pub fn scenery() -> &'static Scenery {
             circles.push((x, z, r * if r > 0.5 { PLAYGROUND_SCALE * 0.9 } else { 1.0 }));
         }
 
-        // 상자 충돌체 — 집 10 + 상점 6
+        // 상자 충돌체 — 집 10 + 상점 6 + 공장 외벽 + 은행 외벽 + 단지 집 5
         let mut rects = Vec::new();
         for i in 0..10 {
             let (cx, cz) = house_center(i);
@@ -500,6 +644,12 @@ pub fn scenery() -> &'static Scenery {
         }
         for s in &SHOPS {
             rects.push(Rect { cx: SHOP_X, cz: s.z, angle: SHOP_FACING, half_w: SHOP_HALF_W, half_d: SHOP_HALF_D });
+        }
+        shell_walls(FACTORY_CX, FACTORY_CZ, FACTORY_HALF_W, FACTORY_HALF_D, FACTORY_DOOR, FACTORY_FACING, &mut rects);
+        shell_walls(BANK_CX, BANK_CZ, BANK_HALF_W, BANK_HALF_D, BANK_DOOR, BANK_FACING, &mut rects);
+        for i in 0..DISTRICT_COUNT {
+            let (cx, cz) = district_center(i);
+            rects.push(Rect { cx, cz, angle: 0.0, half_w: DISTRICT_HALF_W, half_d: DISTRICT_HALF_D });
         }
         Scenery { trees, lamps, benches, circles, rects }
     })
@@ -525,8 +675,11 @@ pub fn push_out(p: &mut [f32; 3]) {
             }
         }
     }
-    for r in &s.rects {
-        push_out_rect(p, r);
+    // 상점들이 줄지어 붙어 있어 한 번만 밀면 이웃 건물 안으로 들어갈 수 있다 — 몇 번 돌린다.
+    for _ in 0..3 {
+        for r in &s.rects {
+            push_out_rect(p, r);
+        }
     }
     if let Some((x, z)) = in_infield(p[0], p[2]) {
         p[0] = x;
@@ -544,7 +697,8 @@ pub fn push_out_rect(p: &mut [f32; 3], r: &Rect) {
     let dz = p[2] - r.cz;
     let d = dx * ux + dz * uz;
     let l = dx * vx + dz * vz;
-    let (hd, hl) = (r.half_d + BODY_RADIUS * 0.4, r.half_w + BODY_RADIUS * 0.4);
+    // 여유는 아주 조금만 — 이웃 상점 사이 4cm 틈에도 빠져나갈 자리가 남아야 한다.
+    let (hd, hl) = (r.half_d + 0.01, r.half_w + 0.01);
     if d.abs() < hd && l.abs() < hl {
         if hl - l.abs() < hd - d.abs() {
             let nl = if l >= 0.0 { hl } else { -hl };
@@ -619,8 +773,8 @@ fn xz(p: (f32, f32)) -> String {
 /// 화면이 마을을 짓는 데 필요한 모든 좌표(한 번만 보낸다).
 pub fn layout_json() -> String {
     let s = scenery();
-    let mut o = String::with_capacity(14_000);
-    o.push_str("{\"ok\":true,\"version\":5");
+    let mut o = String::with_capacity(22_000);
+    o.push_str("{\"ok\":true,\"version\":6");
     o.push_str(&format!(
         ",\"ground\":{{\"x0\":{},\"x1\":{},\"z\":{},\"corner\":{}}}",
         n(GROUND_X0),
@@ -686,6 +840,92 @@ pub fn layout_json() -> String {
         xz(merchant_post()),
         xz(shop_backyard())
     ));
+    // 협동조합 공장 — 큰 건물 + 열린 작업장(문 안쪽 좌표·작업 자리·외벽)
+    o.push_str(&format!(
+        ",\"factory\":{{\"cx\":{},\"cz\":{},\"halfW\":{},\"halfD\":{},\"facing\":{},\"door\":{},\"inside\":[{},{},{},{}],\"spots\":[",
+        n(FACTORY_CX),
+        n(FACTORY_CZ),
+        n(FACTORY_HALF_W),
+        n(FACTORY_HALF_D),
+        n(FACTORY_FACING),
+        xz(factory_door()),
+        n(FACTORY_CX - FACTORY_HALF_W),
+        n(FACTORY_CX + FACTORY_HALF_W),
+        n(FACTORY_CZ - FACTORY_HALF_D),
+        n(FACTORY_CZ + FACTORY_HALF_D)
+    ));
+    for (k, &(x, z, kind)) in FACTORY_SPOTS.iter().enumerate() {
+        if k > 0 {
+            o.push(',');
+        }
+        o.push_str(&format!("{{\"pos\":[{},{}],\"kind\":\"{}\"}}", n(x), n(z), kind));
+    }
+    o.push_str("],\"walls\":[");
+    let mut walls: Vec<Rect> = Vec::new();
+    shell_walls(FACTORY_CX, FACTORY_CZ, FACTORY_HALF_W, FACTORY_HALF_D, FACTORY_DOOR, FACTORY_FACING, &mut walls);
+    for (k, r) in walls.iter().enumerate() {
+        if k > 0 {
+            o.push(',');
+        }
+        o.push_str(&format!("[{},{},{},{},{}]", n(r.cx), n(r.cz), n(r.angle), n(r.half_w), n(r.half_d)));
+    }
+    o.push_str("]}");
+    // 마을 은행 — 창구·금고·창구 앞 줄
+    o.push_str(&format!(
+        ",\"bank\":{{\"cx\":{},\"cz\":{},\"halfW\":{},\"halfD\":{},\"facing\":{},\"door\":{},\"inside\":[{},{},{},{}],\"post\":{},\"queue\":[",
+        n(BANK_CX),
+        n(BANK_CZ),
+        n(BANK_HALF_W),
+        n(BANK_HALF_D),
+        n(BANK_FACING),
+        xz(bank_door()),
+        n(BANK_CX - BANK_HALF_W),
+        n(BANK_CX + BANK_HALF_W),
+        n(BANK_CZ - BANK_HALF_D),
+        n(BANK_CZ + BANK_HALF_D),
+        xz(bank_post())
+    ));
+    for k in 0..4 {
+        if k > 0 {
+            o.push(',');
+        }
+        o.push_str(&xz(bank_queue(k)));
+    }
+    o.push_str("],\"walls\":[");
+    let mut bwalls: Vec<Rect> = Vec::new();
+    shell_walls(BANK_CX, BANK_CZ, BANK_HALF_W, BANK_HALF_D, BANK_DOOR, BANK_FACING, &mut bwalls);
+    for (k, r) in bwalls.iter().enumerate() {
+        if k > 0 {
+            o.push(',');
+        }
+        o.push_str(&format!("[{},{},{},{},{}]", n(r.cx), n(r.cz), n(r.angle), n(r.half_w), n(r.half_d)));
+    }
+    o.push_str("]}");
+    // 신규 주거 단지(남쪽) — 심판·상인·은행장 + 새 이웃
+    o.push_str(&format!(
+        ",\"district\":{{\"z\":{},\"step\":{},\"capacity\":{},\"houses\":[",
+        n(DISTRICT_Z),
+        n(DISTRICT_STEP),
+        DISTRICT_CAPACITY
+    ));
+    const DISTRICT_ROLES: [&str; DISTRICT_COUNT] = ["referee", "merchant", "banker", "resident", "resident"];
+    const DISTRICT_NAMES: [&str; DISTRICT_COUNT] = ["심판집", "상인집", "은행장집", "새 이웃 A동", "새 이웃 B동"];
+    for i in 0..DISTRICT_COUNT {
+        if i > 0 {
+            o.push(',');
+        }
+        o.push_str(&format!(
+            "{{\"i\":{},\"role\":\"{}\",\"name\":\"{}\",\"pos\":{},\"stand\":{},\"halfW\":{},\"halfD\":{}}}",
+            i,
+            DISTRICT_ROLES[i],
+            DISTRICT_NAMES[i],
+            xz(district_center(i)),
+            xz(district_stand(i)),
+            n(DISTRICT_HALF_W),
+            n(DISTRICT_HALF_D)
+        ));
+    }
+    o.push_str("]}");
     o.push_str(&format!(
         ",\"playground\":{{\"angle\":{},\"radius\":{},\"center\":{},\"scale\":{},\"sand\":{},\"gear\":[",
         n(PLAYGROUND_ANGLE),
@@ -863,6 +1103,52 @@ mod tests {
     }
 
     #[test]
+    fn the_coop_factory_and_village_bank_are_walkable_inside() {
+        // 문 앞에서 안쪽 가운데까지 밀어내기에 걸리지 않고 걸어 들어갈 수 있어야 한다.
+        for (door, inside, name) in [
+            (factory_door(), (FACTORY_CX, FACTORY_CZ), "공장"),
+            (bank_door(), (BANK_CX, BANK_CZ), "은행"),
+        ] {
+            let mut steps = 0;
+            let mut p = [door.0, 0.0, door.1 + (inside.1 - door.1).signum() * 0.1];
+            while steps < 400 && dist((p[0], p[2]), inside) > 0.3 {
+                let dx = inside.0 - p[0];
+                let dz = inside.1 - p[2];
+                let d = (dx * dx + dz * dz).sqrt().max(1e-4);
+                p[0] += dx / d * 0.1;
+                p[2] += dz / d * 0.1;
+                push_out(&mut p);
+                assert!(on_ground(p), "{name} 안이 대지 밖");
+                steps += 1;
+            }
+            assert!(steps < 400, "{name} 문이 막혔다");
+            assert!(dist((p[0], p[2]), inside) < 0.4, "{name} 안으로 못 들어갔다");
+            assert!(scenery().rects.iter().all(|r| !inside_rect(p[0], p[2], r)));
+        }
+        assert!(factory_inside(FACTORY_CX, FACTORY_CZ));
+        assert!(bank_inside(BANK_CX, BANK_CZ));
+    }
+
+    #[test]
+    fn the_south_district_has_five_homes_in_a_row() {
+        let mut prev = f32::MIN;
+        for i in 0..DISTRICT_COUNT {
+            let (x, z) = district_center(i);
+            assert!((z - DISTRICT_Z).abs() < 1e-4);
+            assert!(x > prev, "{i}");
+            prev = x;
+            let (sx, sz) = district_stand(i);
+            let mut p = [sx, 0.0, sz];
+            assert!(on_ground(p), "단지 집 앞 {i}");
+            assert!(scenery().rects.iter().all(|r| !inside_rect(sx, sz, r)), "단지 집 앞 {i}");
+            push_out(&mut p);
+            assert!(dist((p[0], p[2]), (sx, sz)) < 1e-3, "단지 집 앞이 겹친다 {i}");
+            assert!(inside_rect(x, z, &scenery().rects[10 + SHOP_COUNT + 10 + i]), "단지 집 {i}");
+        }
+        assert!(DISTRICT_CAPACITY > DISTRICT_COUNT);
+    }
+
+    #[test]
     fn layout_json_lists_every_structure() {
         let j = layout_json();
         assert!(j.starts_with('{') && j.ends_with('}'));
@@ -872,6 +1158,11 @@ mod tests {
             assert!(j.contains(name), "{name}");
         }
         assert!(j.contains("\"track\":{\"cx\":-33"));
+        for key in ["\"version\":6", "\"factory\":{", "\"bank\":{", "\"district\":{", "\"spots\":[", "\"queue\":["] {
+            assert!(j.contains(key), "{key}");
+        }
+        assert_eq!(j.matches("\"halfW\"").count(), 10 + SHOP_COUNT + DISTRICT_COUNT + 2);
+        assert!(j.contains("심판집") && j.contains("은행장집") && j.contains("새 이웃 A동"));
         assert!(scenery().trees.len() > 30, "{}", scenery().trees.len());
     }
 }

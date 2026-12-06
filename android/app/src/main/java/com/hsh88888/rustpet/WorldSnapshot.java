@@ -27,6 +27,14 @@ public final class WorldSnapshot {
     public long shopRevenue;
     public int racesRun;
     public long totalWorth;
+    /** v1.4.2 — 협동조합 공장 금고·배당·상인 수수료 */
+    public long factoryVault;
+    public long factoryDividends;
+    public long factoryMerchant;
+    /** v1.4.2 — 마을 은행 자본·예금·대출 */
+    public long bankCapital;
+    public long bankDeposits;
+    public long bankLoans;
 
     public static WorldSnapshot parse(String json) {
         WorldSnapshot w = new WorldSnapshot();
@@ -55,6 +63,14 @@ public final class WorldSnapshot {
         w.shopRevenue = MiniJson.l(shop.get("revenue"), 0L);
         w.racesRun = MiniJson.i(m.get("racesRun"), 0);
         w.totalWorth = MiniJson.l(m.get("totalWorth"), 0L);
+        Map<String, Object> fac = MiniJson.asObject(m.get("factory"));
+        w.factoryVault = MiniJson.l(fac.get("vault"), 0L);
+        w.factoryDividends = MiniJson.l(fac.get("dividends"), 0L);
+        w.factoryMerchant = MiniJson.l(fac.get("merchant"), 0L);
+        Map<String, Object> bank = MiniJson.asObject(m.get("bank"));
+        w.bankCapital = MiniJson.l(bank.get("capital"), 0L);
+        w.bankDeposits = MiniJson.l(bank.get("deposits"), 0L);
+        w.bankLoans = MiniJson.l(bank.get("loans"), 0L);
         return w;
     }
 

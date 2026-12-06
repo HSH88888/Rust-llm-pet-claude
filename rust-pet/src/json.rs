@@ -239,7 +239,7 @@ pub fn world_json(w: &World) -> String {
         };
         let cheer = w.cheer_slot(i).map(|k| k as i64).unwrap_or(-1);
         pets.push_str(&format!(
-            "{{\"id\":{},\"name\":\"{}\",\"role\":\"{}\",\"personality\":\"{}\",\"key\":\"{}\",\"color\":{},\"accent\":{},\"x\":{},\"y\":{},\"z\":{},\"yaw\":{},\"face\":{},\"energy\":{},\"homeX\":{},\"homeZ\":{},\"atHome\":{},\"mode\":\"{}\",\"state\":{},\"confidence\":{},\"friend\":\"{}\",\"friendAffinity\":{},\"money\":{},\"worth\":{},\"house\":{},\"houseName\":\"{}\",\"gear\":{},\"gearName\":\"{}\",\"wins\":{},\"races\":{},\"jobs\":{},\"furniture\":[{}],\"room\":{},\"homeActivity\":\"{}\",\"homeActivityLabel\":\"{}\",\"errand\":{},\"cheerSlot\":{},\"chest\":{},\"hint\":\"{}\"}}",
+            "{{\"id\":{},\"name\":\"{}\",\"role\":\"{}\",\"personality\":\"{}\",\"key\":\"{}\",\"color\":{},\"accent\":{},\"x\":{},\"y\":{},\"z\":{},\"yaw\":{},\"face\":{},\"energy\":{},\"homeX\":{},\"homeZ\":{},\"atHome\":{},\"mode\":\"{}\",\"state\":{},\"confidence\":{},\"friend\":\"{}\",\"friendAffinity\":{},\"money\":{},\"worth\":{},\"deposit\":{},\"loan\":{},\"netWorth\":{},\"house\":{},\"houseName\":\"{}\",\"gear\":{},\"gearName\":\"{}\",\"wins\":{},\"races\":{},\"jobs\":{},\"furniture\":[{}],\"room\":{},\"homeActivity\":\"{}\",\"homeActivityLabel\":\"{}\",\"errand\":{},\"cheerSlot\":{},\"chest\":{},\"hint\":\"{}\"}}",
             p.id,
             esc(p.name),
             p.role,
@@ -263,6 +263,9 @@ pub fn world_json(w: &World) -> String {
             num(best.max(0.0)),
             p.wallet.money,
             p.wallet.worth(),
+            p.wallet.deposit,
+            p.wallet.loan,
+            p.wallet.worth(),
             p.wallet.house,
             esc(p.wallet.house_name()),
             p.wallet.gear,
@@ -271,7 +274,7 @@ pub fn world_json(w: &World) -> String {
             p.wallet.races,
             p.wallet.jobs,
             furniture,
-            crate::econ::HOUSE_ROOM[(p.wallet.house.clamp(1, 4) - 1) as usize],
+            crate::econ::HOUSE_ROOM[(p.wallet.house.clamp(1, 10) - 1) as usize],
             act_key,
             esc(act_label),
             errand,
@@ -468,7 +471,7 @@ pub fn world_json(w: &World) -> String {
     };
     let hour = w.hour();
     format!(
-        "{{\"ok\":true,\"version\":\"{}\",\"layoutVersion\":5,\"tick\":{},\"clock\":{},\"selected\":{},\"radius\":{},\"homeRadius\":{},\"parkRadius\":{},\"track\":{{\"radius\":{},\"lap\":{}}},\"time\":{{\"hour\":{},\"daylight\":{},\"night\":{},\"sky\":\"{}\"}},\"race\":{},\"shop\":{{\"visits\":{},\"revenue\":{}}},\"shops\":[{}],\"deals\":[{}],\"support\":{},\"heard\":{},\"racesRun\":{},\"totalWorth\":{},\"totalMoney\":{},\"summary\":\"{}\",\"pets\":[{}],\"log\":[{}],\"talk\":[{}],\"paramCount\":{}}}",
+        "{{\"ok\":true,\"version\":\"{}\",\"layoutVersion\":6,\"tick\":{},\"clock\":{},\"selected\":{},\"radius\":{},\"homeRadius\":{},\"parkRadius\":{},\"track\":{{\"radius\":{},\"lap\":{}}},\"time\":{{\"hour\":{},\"daylight\":{},\"night\":{},\"sky\":\"{}\"}},\"race\":{},\"shop\":{{\"visits\":{},\"revenue\":{}}},\"factory\":{{\"vault\":{},\"sales\":{},\"dividends\":{},\"workers\":{},\"merchant\":{},\"wages\":{}}},\"bank\":{{\"capital\":{},\"deposits\":{},\"loans\":{},\"interest\":{}}},\"shops\":[{}],\"deals\":[{}],\"support\":{},\"heard\":{},\"racesRun\":{},\"totalWorth\":{},\"totalMoney\":{},\"summary\":\"{}\",\"pets\":[{}],\"log\":[{}],\"talk\":[{}],\"paramCount\":{}}}",
         crate::VERSION,
         w.tick,
         num(w.clock),
@@ -485,6 +488,16 @@ pub fn world_json(w: &World) -> String {
         race,
         w.shop_visits,
         w.shop_revenue,
+        w.factory_vault,
+        w.factory_sales,
+        w.dividends_paid,
+        crate::world::VILLAGER_COUNT,
+        w.merchant_fees,
+        w.factory_wages,
+        w.bank_capital,
+        w.pets.iter().map(|p| p.wallet.deposit).sum::<i64>(),
+        w.pets.iter().map(|p| p.wallet.loan).sum::<i64>(),
+        w.bank_interest,
         shops,
         deals,
         w.support_total,
@@ -687,16 +700,16 @@ mod tests {
         }
         // 살림이 로봇마다 실린다 — 10마리 + 심판 + 상인
         for key in ["\"money\":", "\"house\":", "\"gear\":", "\"races\":", "\"role\":"] {
-            assert_eq!(j.matches(key).count(), 12, "{key}");
+            assert_eq!(j.matches(key).count(), 15, "{key}");
         }
         assert!(j.contains("\"role\":\"referee\""));
         assert!(j.contains("\"role\":\"merchant\""));
         assert!(j.contains("\"money\":10000000"));
-        assert!(j.contains("\"houseName\":\"오두막\""));
+        assert!(j.contains("\"houseName\":\"텐트\""));
         // 가게 5곳·집 안·가슴 창
-        assert_eq!(j.matches("\"revenue\":").count(), 7, "상가 전체 1 + 가게 5 + 충전소");
+        assert_eq!(j.matches("\"revenue\":").count(), 7, "상가 전체 1 + 가게 6");
         for key in ["\"furniture\":[", "\"homeActivity\":", "\"chest\":{", "\"errand\":", "\"cheerSlot\":"] {
-            assert_eq!(j.matches(key).count(), 12, "{key}");
+            assert_eq!(j.matches(key).count(), 15, "{key}");
         }
     }
 
@@ -706,11 +719,11 @@ mod tests {
         w.hear(&crate::brain::PetBrain::in_memory(), "안녕");
         let j = world_json(&w);
         assert!(j.contains("\"ok\":true"));
-        assert_eq!(j.matches("\"personality\":").count(), 12);
-        assert_eq!(j.matches("\"state\":{").count(), 12);
+        assert_eq!(j.matches("\"personality\":").count(), 15);
+        assert_eq!(j.matches("\"state\":{").count(), 15);
         // v1.2.0 마을 — 집 좌표와 '집에서 쉬는 중' 상태가 함께 내려간다.
-        assert_eq!(j.matches("\"homeX\":").count(), 12);
-        assert_eq!(j.matches("\"atHome\":").count(), 12);
+        assert_eq!(j.matches("\"homeX\":").count(), 15);
+        assert_eq!(j.matches("\"atHome\":").count(), 15);
         assert!(j.contains("\"radius\":48"), "{}", &j[..120]);
         assert!(j.contains("\"heard\":{\"text\":\"안녕\""), "들은 말과 이유가 실린다");
         for name in ["모모", "루루", "코코", "보리", "나나", "토토", "깜이", "별이", "두두", "포포"] {

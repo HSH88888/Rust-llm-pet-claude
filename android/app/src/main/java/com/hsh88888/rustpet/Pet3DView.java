@@ -42,6 +42,41 @@ public class Pet3DView extends FrameLayout {
         void onVisit(int petIndex);
     }
 
+    /** 하단 바 입력창이 보낸 말 */
+    public interface OnSay {
+        void onSay(String text);
+    }
+
+    /** [가르치기] — 감정 고르기 대화상자 */
+    public interface OnTeach {
+        void onTeach();
+    }
+
+    /** [말하기] — 음성 인식 */
+    public interface OnMic {
+        void onMic();
+    }
+
+    /** 상단 칩 — 24시간 백그라운드 켜고 끄기 */
+    public interface OnToggleService {
+        void onToggleService();
+    }
+
+    /** 관찰자 모드 — 시스템 바까지 숨긴다 */
+    public interface OnObserver {
+        void onObserver(boolean on);
+    }
+
+    /** 뒤로 가기 */
+    public interface OnBack {
+        void onBack();
+    }
+
+    /** 화면이 닫을 것이 없을 때 앱을 끝낸다 */
+    public interface OnExit {
+        void onExit();
+    }
+
     private static final String TAG = "Pet3D";
     private static final String PAGE = "file:///android_asset/pet3d.html";
 
@@ -56,6 +91,13 @@ public class Pet3DView extends FrameLayout {
     private OnPetTap tapListener;
     private OnFullscreen fullscreenListener;
     private OnVisit visitListener;
+    private OnSay sayListener;
+    private OnTeach teachListener;
+    private OnMic micListener;
+    private OnToggleService serviceListener;
+    private OnObserver observerListener;
+    private OnBack backListener;
+    private OnExit exitListener;
     private final GradientDrawable frame;
     private final float corner;
     private int selected = 0;
@@ -138,6 +180,77 @@ public class Pet3DView extends FrameLayout {
 
     public void setOnVisit(OnVisit listener) {
         this.visitListener = listener;
+    }
+
+    public void setOnSay(OnSay listener) {
+        this.sayListener = listener;
+    }
+
+    public void setOnTeach(OnTeach listener) {
+        this.teachListener = listener;
+    }
+
+    public void setOnMic(OnMic listener) {
+        this.micListener = listener;
+    }
+
+    public void setOnToggleService(OnToggleService listener) {
+        this.serviceListener = listener;
+    }
+
+    public void setOnObserver(OnObserver listener) {
+        this.observerListener = listener;
+    }
+
+    public void setOnBack(OnBack listener) {
+        this.backListener = listener;
+    }
+
+    public void setOnExit(OnExit listener) {
+        this.exitListener = listener;
+    }
+
+    /** 상단 칩의 24시간 켜짐/꺼짐 표시를 맞춘다. */
+    public void setServiceOn(boolean on) {
+        run("window.RustPet&&window.RustPet.set24h(" + on + ")");
+    }
+
+    /** 화면 위 짧은 안내. */
+    public void toast(String text) {
+        if (text == null) return;
+        String esc = text.replace("\\", "\\\\").replace("'", "\\'").replace("\n", " ");
+        run("window.RustPet&&window.RustPet.toast('" + esc + "')");
+    }
+
+    /** 상단 칩·하단 바에 보여 줄 한 줄(마을 요약). */
+    public void setChrome(String line) {
+        if (line == null) return;
+        String esc = line.replace("\\", "\\\\").replace("'", "\\'").replace("\n", " ");
+        run("window.RustPet&&window.RustPet.setChrome('" + esc + "')");
+    }
+
+    /** 음성 인식 결과를 화면 쪽 입력창에 채운다. */
+    public void heardText(String text) {
+        if (text == null) return;
+        String esc = text.replace("\\", "\\\\").replace("'", "\\'").replace("\n", " ");
+        run("window.RustPet&&window.RustPet.heardText('" + esc + "')");
+    }
+
+    /** 말하는 중 부분 결과 미리보기. */
+    public void partialText(String text) {
+        if (text == null) return;
+        String esc = text.replace("\\", "\\\\").replace("'", "\\'").replace("\n", " ");
+        run("window.RustPet&&window.RustPet.partialText('" + esc + "')");
+    }
+
+    /** 말하기 버튼 상태(듣는 중) */
+    public void setMicState(boolean on) {
+        run("window.RustPet&&window.RustPet.setMicState(" + on + ")");
+    }
+
+    /** 뒤로 가기 — 관찰자 모드 해제·건물 밖으로·집중 해제 순서 */
+    public void back() {
+        run("window.RustPet&&window.RustPet.back()");
     }
 
     /** 전체 화면이면 모서리를 펴고, 화면 안 버튼 모양을 바꾼다. */
@@ -316,6 +429,75 @@ public class Pet3DView extends FrameLayout {
                 @Override
                 public void run() {
                     if (fullscreenListener != null) fullscreenListener.onToggle();
+                }
+            });
+        }
+
+        /** 하단 바 입력창 — 말을 보낸다. */
+        @JavascriptInterface
+        public void say(final String text) {
+            ui.post(new Runnable() {
+                @Override
+                public void run() {
+                    if (sayListener != null) sayListener.onSay(text);
+                }
+            });
+        }
+
+        /** [가르치기] */
+        @JavascriptInterface
+        public void teach() {
+            ui.post(new Runnable() {
+                @Override
+                public void run() {
+                    if (teachListener != null) teachListener.onTeach();
+                }
+            });
+        }
+
+        /** [말하기] */
+        @JavascriptInterface
+        public void mic() {
+            ui.post(new Runnable() {
+                @Override
+                public void run() {
+                    if (micListener != null) micListener.onMic();
+                }
+            });
+        }
+
+        /** 상단 칩 — 24시간 토글 */
+        @JavascriptInterface
+        public void toggle24h() {
+            ui.post(new Runnable() {
+                @Override
+                public void run() {
+                    if (serviceListener != null) serviceListener.onToggleService();
+                }
+            });
+        }
+
+        /** 관찰자 모드 — 시스템 바 숨김/복원 */
+        @JavascriptInterface
+        public void observer(final boolean on) {
+            ui.post(new Runnable() {
+                @Override
+                public void run() {
+                    if (observerListener != null) observerListener.onObserver(on);
+                }
+            });
+        }
+
+        /** 닫을 화면이 없을 때 — 앱을 끝낸다. */
+        @JavascriptInterface
+        public void exitApp() {
+            ui.post(new Runnable() {
+                @Override
+                public void run() {
+                    if (exitListener != null) exitListener.onExit();
+                    else if (getContext() instanceof android.app.Activity) {
+                        ((android.app.Activity) getContext()).finish();
+                    }
                 }
             });
         }

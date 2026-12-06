@@ -7,62 +7,27 @@
 <style>
   html, body {
     margin: 0; padding: 0; width: 100%; height: 100%;
-    background: #f4e3c4; overflow: hidden;
+    background: #8fc8ff; overflow: hidden;
     -webkit-tap-highlight-color: transparent;
     -webkit-user-select: none; user-select: none;
     touch-action: none;
   }
-  /* 풀폭 둥근 사각형 뷰포트 하나 — 원형/사각형 마스크 없음.
-     아래 상태 줄·신호 줄과 섞이지 않도록 이 상자 안에서만 그린다. */
+  /* 3D 월드가 화면 100% — 위에 얇은 UI 만 얹는다(UI 는 pet3d.js 가 그린다). */
   #stage {
     position: absolute; inset: 0; overflow: hidden;
-    background: #f4e3c4;
-    border-radius: 18px;
-    box-shadow: inset 0 0 0 1px rgba(120, 100, 90, 0.12),
-                inset 0 0 24px rgba(80, 60, 50, 0.10);
+    background: #8fc8ff;
   }
   #gl { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
-  #sound {
-    position: absolute; top: 10px; right: 12px; z-index: 5;
-    width: 34px; height: 34px; border-radius: 50%; border: 0; padding: 0;
-    font-size: 16px; line-height: 34px; text-align: center;
-    background: rgba(255, 255, 255, 0.66); color: #3a2e3c;
-    box-shadow: 0 1px 4px rgba(60, 40, 30, 0.18); cursor: pointer;
-  }
-  #sound.on { background: rgba(255, 226, 150, 0.92); }
   #err {
     position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
     padding: 24px; text-align: center; font: 13px/1.5 -apple-system, "Roboto", "Noto Sans KR", sans-serif;
-    color: #7a3b3b; background: #fff6e6; z-index: 9;
+    color: #7a3b3b; background: #eef6ff; z-index: 20;
   }
   #err[hidden] { display: none; }
-  /* 자산 패널 — 로봇 12마리의 보유 금액·집 단계·장비·전적 */
-  #hud {
-    position: absolute; top: 8px; left: 8px; z-index: 6;
-    max-width: 78%; max-height: 82%; overflow: hidden;
-    padding: 6px 9px 5px; border-radius: 12px;
-    background: rgba(255, 252, 244, 0.9);
-    box-shadow: 0 2px 10px rgba(80, 60, 40, 0.18);
-    font: 600 clamp(8px, 2.9vw, 13px)/1.4 "Noto Sans KR", Roboto, sans-serif;
-    color: #3a2e3c; pointer-events: none;
-  }
-  #hud[hidden] { display: none; }
-  #hud .hud-head { font-size: 1.06em; color: #7a4b00; margin-bottom: 2px; }
-  #hud .row { display: flex; align-items: baseline; gap: 5px; }
-  #hud .row .nm { flex: 0 0 3.9em; font-weight: 700; overflow: hidden; white-space: nowrap; }
-  #hud .row .mn { flex: 0 0 4.4em; text-align: right; color: #1d5c3a; }
-  #hud .row .dt { flex: 1 1 auto; color: #6a6072; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  #hud .foot { margin-top: 3px; color: #6a6072; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 </style>
 </head>
 <body>
   <div id="stage"><canvas id="gl"></canvas></div>
-  <button id="sound" type="button" aria-label="소리 켜기">🔇</button>
-  <div id="hud" hidden>
-    <div class="hud-head" id="hud-head">💰 마을 자산</div>
-    <div id="hud-rows"></div>
-    <div class="foot" id="hud-foot"></div>
-  </div>
   <div id="err" hidden></div>
   <script src="three.min.js"></script>
   <script src="pet3d.js"></script>

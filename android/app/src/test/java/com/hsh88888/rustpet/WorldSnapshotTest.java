@@ -216,4 +216,40 @@ public class WorldSnapshotTest {
         assertEquals("smile", p.state.mouth);
         assertEquals("perk", p.state.ear);
     }
+
+    @Test
+    public void parsesTheFactoryBankAndBankAccounts() {
+        WorldSnapshot w = WorldSnapshot.parse("{\"ok\":true,"
+                + "\"factory\":{\"vault\":1680000,\"sales\":12400000,\"dividends\":6400000,\"workers\":12,\"merchant\":2720000},"
+                + "\"bank\":{\"capital\":4380000,\"deposits\":2400000,\"loans\":1800000,\"interest\":126000},"
+                + "\"pets\":[{\"id\":0,\"name\":\"모모\",\"deposit\":2400000,\"loan\":0,\"house\":7,"
+                + "\"houseName\":\"정원집\",\"money\":7200000}]}");
+        assertEquals(1_680_000L, w.factoryVault);
+        assertEquals(6_400_000L, w.factoryDividends);
+        assertEquals(2_720_000L, w.factoryMerchant);
+        assertEquals(4_380_000L, w.bankCapital);
+        assertEquals(2_400_000L, w.bankDeposits);
+        assertEquals(1_800_000L, w.bankLoans);
+        WorldPet p = w.pet(0);
+        assertEquals(2_400_000L, p.deposit);
+        assertEquals(0L, p.loan);
+        assertEquals("정원집", p.houseName);
+        assertTrue(p.walletLine().contains("예금 240만"));
+    }
+
+    @Test
+    public void houseTiersRunToTenAndBankerHasALabel() {
+        StringBuilder pets = new StringBuilder();
+        for (int i = 0; i < 10; i++) {
+            if (i > 0) pets.append(',');
+            pets.append("{\"id\":").append(i).append(",\"house\":").append(i + 1)
+                .append(",\"houseName\":\"h").append(i + 1).append("\",\"role\":\"villager\"}");
+        }
+        pets.append(",{\"id\":10,\"role\":\"banker\",\"name\":\"금술\"}");
+        WorldSnapshot w = WorldSnapshot.parse("{\"ok\":true,\"pets\":[" + pets + "]}");
+        assertEquals(11, w.pets.size());
+        assertEquals(10, w.pet(9).house);
+        assertEquals("은행장", w.pet(10).roleLabel());
+        assertEquals("", w.pet(0).roleLabel());
+    }
 }
