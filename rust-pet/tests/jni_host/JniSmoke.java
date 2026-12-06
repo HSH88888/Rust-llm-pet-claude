@@ -27,6 +27,10 @@ public final class JniSmoke {
         String version = NativePet.nativeVersion();
         System.out.println("version: " + version);
         contains(version, "\"ok\":true", "nativeVersion ok");
+        String scene = NativePet.nativeScene();
+        contains(scene, "\"layout\":{", "nativeScene 마을 배치");
+        contains(scene, "달콤 카페", "nativeScene 상가 5곳");
+        contains(scene, "\"chest\":{\"w\":9", "nativeScene 가슴 LED 표");
         contains(version, "\"states\":120", "120 상태 보고");
         contains(version, "\"inputs\":656", "656 입력 차원 보고");
         contains(version, "\"hidden\":64", "64 은닉 보고");
@@ -92,7 +96,7 @@ public final class JniSmoke {
         String world = NativePet.nativeWorld(h);
         System.out.println("world: " + world.substring(0, Math.min(200, world.length())) + "…");
         contains(world, "\"ok\":true", "nativeWorld ok");
-        ok(world.split("\"personality\":", -1).length - 1 == 10, "월드에 10마리");
+        ok(world.split("\"personality\":", -1).length - 1 == 12, "월드에 12마리(10 + 심판 + 상인)");
         contains(world, "\"name\":\"모모\"", "다정형 모모");
         contains(world, "\"name\":\"포포\"", "먹보형 포포");
         contains(world, "\"summary\":", "월드 요약");
@@ -100,7 +104,7 @@ public final class JniSmoke {
 
         String said = NativePet.nativeWorldSay(h, "너무 졸려 죽겠어");
         contains(said, "\"ok\":true", "월드에 말 걸기");
-        ok(said.split("\"personality\":", -1).length - 1 == 10, "10마리 모두 반응");
+        ok(said.split("\"personality\":", -1).length - 1 == 12, "12마리 모두 반응");
 
         String ticked = NativePet.nativeWorldTick(h, 3.5f);
         contains(ticked, "\"ok\":true", "월드 틱");
@@ -130,7 +134,7 @@ public final class JniSmoke {
         System.out.println("restored: " + restored);
         contains(restored, "\"state\":97", "저장된 학습 복원");
         String worldRestored = NativePet.nativeWorld(h2);
-        ok(worldRestored.split("\"personality\":", -1).length - 1 == 10, "저장된 월드 복원");
+        ok(worldRestored.split("\"personality\":", -1).length - 1 == 12, "저장된 월드 복원");
         String reset = NativePet.nativeReset(h2);
         contains(reset, "\"ok\":true", "nativeReset");
         String afterReset = NativePet.nativeReact(h2, "블루베리 파이 먹을래");

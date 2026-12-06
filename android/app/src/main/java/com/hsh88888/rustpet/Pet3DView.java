@@ -34,6 +34,10 @@ public class Pet3DView extends FrameLayout {
         void onPetTap(int petIndex);
     }
 
+    public interface OnFullscreen {
+        void onToggle();
+    }
+
     private static final String TAG = "Pet3D";
     private static final String PAGE = "file:///android_asset/pet3d.html";
 
@@ -46,6 +50,9 @@ public class Pet3DView extends FrameLayout {
     private String lastJson = null;
     private WorldSnapshot world;
     private OnPetTap tapListener;
+    private OnFullscreen fullscreenListener;
+    private final GradientDrawable frame;
+    private final float corner;
     private int selected = 0;
     private boolean focus = false;
     private boolean listening = false;
@@ -57,9 +64,11 @@ public class Pet3DView extends FrameLayout {
         super(context);
         // 둥근 모서리 뷰포트 — 3D 화면이 상태 줄과 섞이지 않게 한 덩어리로 잘라 낸다.
         float radius = 18f * getResources().getDisplayMetrics().density;
+        corner = radius;
         GradientDrawable bg = new GradientDrawable();
         bg.setColor(0xFFF4E3C4);
         bg.setCornerRadius(radius);
+        frame = bg;
         setBackground(bg);
         setClipToOutline(true);
 
@@ -116,6 +125,20 @@ public class Pet3DView extends FrameLayout {
 
     public void setOnPetTap(OnPetTap listener) {
         this.tapListener = listener;
+    }
+
+    public void setOnFullscreen(OnFullscreen listener) {
+        this.fullscreenListener = listener;
+    }
+
+    /** 전체 화면이면 모서리를 펴고, 화면 안 버튼 모양을 바꾼다. */
+    public void setFullscreen(boolean on) {
+        run("window.RustPet&&window.RustPet.setFullscreen(" + on + ")");
+    }
+
+    public void setRounded(boolean on) {
+        frame.setCornerRadius(on ? corner : 0f);
+        run("(function(){var s=document.getElementById('stage');if(s)s.style.borderRadius='" + (on ? "18px" : "0") + "';})()");
     }
 
     /** 러스트 엔진 스냅샷(JSON)을 화면에 넘긴다. animate=false 면 즉시 이동. */
@@ -263,6 +286,27 @@ public class Pet3DView extends FrameLayout {
                     if (tapListener != null) tapListener.onPetTap(index);
                 }
             });
+        }
+
+        /** 화면 안 [⛶] 버튼 — 전체 화면을 켜고 끈다. */
+        @JavascriptInterface
+        public void toggleFullscreen() {
+            ui.post(new Runnable() {
+                @Override
+                public void run() {
+                    if (fullscreenListener != null) fullscreenListener.onToggle();
+                }
+            });
+        }
+
+        /** 화면이 마을을 짓기 전에 한 번 부른다 — 배치·LED 프레임은 모두 러스트가 정한다. */
+        @JavascriptInterface
+        public String scene() {
+            try {
+                return NativePet.isLoaded() ? NativePet.nativeScene() : "{\"ok\":false}";
+            } catch (Throwable t) {
+                return "{\"ok\":false}";
+            }
         }
 
         @JavascriptInterface

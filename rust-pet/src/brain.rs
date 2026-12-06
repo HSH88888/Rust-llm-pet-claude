@@ -168,6 +168,11 @@ impl PetBrain {
     }
 
     /// 학습 없이, 지금 가중치로 확률만.
+    /// "모두에게" 가르친 문장 목록 — 마을이 비슷한 말을 떠올릴 때 쓴다.
+    pub fn taught(&self) -> &[(String, u16)] {
+        &self.fixed
+    }
+
     pub fn predict(&self, text: &str, elapsed: &mut u64) -> [f32; OUT] {
         let x = encode(text);
         let t0 = Instant::now();

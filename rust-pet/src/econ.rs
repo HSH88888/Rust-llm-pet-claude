@@ -1,20 +1,24 @@
-//! 마을 경제 `v1.3.0` — 지갑(보유 금액·집 단계·장비·전적), 1:1 트랙 내기와
-//! 응원 배당 정산, 상점 구매 판단, 소소한 알바.
+//! 마을 경제 `v1.4.0` — 지갑(보유 금액·집 단계·장비·가구·전적), 1:1 트랙 내기와
+//! 응원 배당 정산, 상가 5곳의 구매 판단, 고용주가 주는 알바, 거래 장부.
 //!
-//! 이 모듈은 **순수 계산만** 한다(좌표 이동·생활 틱은 `world.rs`).
+//! 이 모듈은 **순수 계산만** 한다(좌표 이동·생활 틱은 `world.rs`, 좌표는 `layout.rs`).
 //! 그래야 돈이 새거나 사라지지 않는지를 단위 테스트로 바로 확인할 수 있다.
 //!
 //! * 10마리 로봇은 각자 `1,000만 원`으로 시작한다. 심판·상인 로봇도 따로 잔고를 갖는다.
 //! * 내기 판돈은 두 로봇이 각자 걸고, 이긴 쪽이 판돈 전부에서 심판 수수료를 뺀 상금을 받는다.
 //! * 관전 로봇의 응원 투자는 **파리뮤추얼** — 이긴 쪽에 건 사람들이 진 쪽 응원금을 나눠 갖는다.
-//! * 로봇은 번 돈으로 상점에서 트랙 장비(운동화→터보칩→부스터)와 집(오두막→2층집→정원집→저택)을
-//!   차례로 산다. 잔고가 `50만 원` 아래로 떨어지면 알바로 종잣돈을 다시 번다.
+//! * 상가 5곳: 장비점·건축사무소·가구점·마트·카페. 판 돈은 상인 지갑으로 간다.
+//! * **닫힌 경제**: 알바비는 허공에서 생기지 않고 상인(배달·공원 정리)과 심판(트랙 정비)이
+//!   자기 지갑에서 준다. 둘 다 바닥일 때만 마을 지원금이 나온다(장부에 따로 남는다).
+//! * 경주 속도는 출발 순간 고정되지 않는다 — **체력**이 떨어지고 **막판 스퍼트**가 터져 역전이 난다.
+
+pub use crate::layout::{start_point, track_point, track_yaw, LAP_LENGTH};
 
 /// 마을 로봇 한 마리의 시작 자본 — 1,000만 원.
 pub const START_MONEY: i64 = 10_000_000;
-/// 심판 로봇의 시작 잔고(수수료로 불어난다).
+/// 심판 로봇의 시작 잔고(수수료로 불어나고 트랙 정비 알바비로 풀린다).
 pub const REFEREE_START: i64 = 2_500_000;
-/// 상인 로봇의 시작 잔고(매출이 쌓인다).
+/// 상인 로봇의 시작 잔고(매출이 쌓이고 배달·정리 알바비로 풀린다).
 pub const MERCHANT_START: i64 = 4_000_000;
 /// 이 아래로 떨어지면 알바를 뛰는 선.
 pub const POOR_LINE: i64 = 500_000;
@@ -36,64 +40,33 @@ pub const CHEER_FEE_BPS: i64 = 500;
 pub const HOUSE_NAMES: [&str; 4] = ["오두막", "2층집", "정원집", "저택"];
 /// 집을 다음 단계로 올리는 값.
 pub const HOUSE_COST: [i64; 4] = [0, 1_000_000, 2_500_000, 5_000_000];
+/// 집 단계별로 들여놓을 수 있는 가구 수.
+pub const HOUSE_ROOM: [u32; 4] = [2, 3, 5, 6];
 /// 트랙 장비 이름 — 없음 → 운동화 → 터보칩 → 부스터.
 pub const GEAR_NAMES: [&str; 4] = ["없음", "운동화", "터보칩", "부스터"];
 /// 장비 값.
 pub const GEAR_COST: [i64; 4] = [0, 500_000, 1_200_000, 2_400_000];
-/// 장비가 올려 주는 트랙 속도 보너스.
+/// 장비가 올려 주는 트랙 속도(배율 보너스).
 pub const GEAR_SPEED: [f32; 4] = [0.0, 0.06, 0.13, 0.21];
 
-// ---------------------------------------------------------------- 트랙 좌표
+/// 가구 — (이름, 키, 값). 집 안 활동이 이것으로 정해진다.
+pub const FURNITURE: [(&str, &str, i64); 6] = [
+    ("침대", "bed", 300_000),
+    ("화분", "plants", 200_000),
+    ("책장", "books", 250_000),
+    ("주방", "kitchen", 400_000),
+    ("TV", "tv", 600_000),
+    ("피아노", "piano", 1_200_000),
+];
 
-/// 왼쪽 트랙(타원 경기장) 중심 — pet3d.js 와 같은 값.
-pub const TRACK_CX: f32 = -16.2;
-pub const TRACK_CZ: f32 = 0.0;
-/// 트랙 바깥 테두리 반지름(타원의 두 반축).
-pub const TRACK_AX: f32 = 4.9;
-pub const TRACK_AZ: f32 = 3.4;
-/// 실제로 달리는 선(주로)의 반지름.
-pub const LANE_X: f32 = 3.72;
-pub const LANE_Z: f32 = 2.28;
-/// 두 주자가 겹치지 않게 두는 안쪽·바깥쪽 차이.
-pub const LANE_OFFSET: f32 = 0.34;
-/// 오른쪽 상점 건물 중심.
-pub const SHOP_CX: f32 = 15.6;
-pub const SHOP_CZ: f32 = 0.0;
-/// 심판이 서 있는 자리(결승선 옆)와 대기 자리.
-pub const REF_POST: (f32, f32) = (TRACK_CX + 5.9, 1.5);
-/// 상인 로봇이 서 있는 자리(상점 앞).
-pub const MERCHANT_POST: (f32, f32) = (SHOP_CX - 2.3, 1.15);
-/// 손님이 물건을 받는 자리.
-pub const SHOP_COUNTER: (f32, f32) = (SHOP_CX - 2.3, -1.15);
-
-/// 트랙 위 진행도(0..1) → 좌표. 0 이 마을 쪽(동쪽) 출발선이고 반시계로 한 바퀴 돈다.
-pub fn track_point(progress: f32, lane: f32) -> (f32, f32) {
-    let phi = progress * std::f32::consts::TAU;
-    let (s, c) = phi.sin_cos();
-    let ax = LANE_X + LANE_OFFSET * lane;
-    let az = LANE_Z + LANE_OFFSET * lane;
-    (TRACK_CX + c * ax, TRACK_CZ + s * az)
-}
-
-/// 트랙 위 진행도 → 걷는 방향(yaw 규약: atan2(dx,dz) + 90도).
-pub fn track_yaw(progress: f32) -> f32 {
-    let phi = progress * std::f32::consts::TAU;
-    let (s, c) = phi.sin_cos();
-    let dx = -s * LANE_X;
-    let dz = c * LANE_Z;
-    dz.atan2(dx) + std::f32::consts::FRAC_PI_2
-}
-
-/// 두 주자의 출발 자리 — 출발선 양옆으로 살짝 비켜 선다.
-pub fn start_point(slot: usize) -> (f32, f32) {
-    let lane = if slot == 0 { 1.0 } else { -1.0 };
-    let p = track_point(0.0, lane);
-    (p.0 + 0.95, p.1 + lane * 0.12)
-}
+/// 마트 먹을거리 — (이름, 값, 채워 주는 기운).
+pub const FOODS: [(&str, i64, f32); 3] = [("김밥", 8_000, 0.18), ("도시락", 12_000, 0.24), ("과일 바구니", 15_000, 0.3)];
+/// 카페 메뉴 — (이름, 값).
+pub const DRINKS: [(&str, i64); 3] = [("아이스티", 5_000), ("초코라떼", 7_000), ("딸기 케이크", 9_000)];
 
 // ---------------------------------------------------------------- 지갑
 
-/// 로봇 한 마리의 살림 — 보유 금액·집 단계·장비·전적.
+/// 로봇 한 마리의 살림 — 보유 금액·집 단계·장비·가구·전적.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Wallet {
     pub money: i64,
@@ -101,6 +74,8 @@ pub struct Wallet {
     pub house: u8,
     /// 0 = 없음, 1 = 운동화, 2 = 터보칩, 3 = 부스터
     pub gear: u8,
+    /// 가진 가구(비트 i = FURNITURE[i])
+    pub furniture: u8,
     pub wins: u16,
     pub races: u16,
     pub jobs: u16,
@@ -112,6 +87,7 @@ impl Wallet {
             money,
             house: 1,
             gear: 0,
+            furniture: 0,
             wins: 0,
             races: 0,
             jobs: 0,
@@ -124,6 +100,19 @@ impl Wallet {
 
     pub fn gear_name(&self) -> &'static str {
         GEAR_NAMES[self.gear.min(3) as usize]
+    }
+
+    pub fn has(&self, item: usize) -> bool {
+        item < FURNITURE.len() && self.furniture & (1 << item) != 0
+    }
+
+    pub fn furniture_count(&self) -> u32 {
+        (self.furniture & 0x3f).count_ones()
+    }
+
+    /// 지금 집에 더 들일 수 있는 가구 수.
+    pub fn room_left(&self) -> u32 {
+        HOUSE_ROOM[(self.house.clamp(1, 4) - 1) as usize].saturating_sub(self.furniture_count())
     }
 
     /// 다음 집 단계의 값(저택이면 None).
@@ -144,6 +133,14 @@ impl Wallet {
         }
     }
 
+    /// 다음에 들일 가구(목록 순서대로) — 자리가 없거나 다 있으면 None.
+    pub fn next_furniture(&self) -> Option<usize> {
+        if self.room_left() == 0 {
+            return None;
+        }
+        (0..FURNITURE.len()).find(|&i| !self.has(i))
+    }
+
     /// 승률(0..1). 아직 경기가 없으면 0.5 로 본다.
     pub fn win_rate(&self) -> f32 {
         if self.races == 0 {
@@ -158,7 +155,7 @@ impl Wallet {
         GEAR_SPEED[self.gear.min(3) as usize]
     }
 
-    /// 지금까지 불린 돈(집·장비)까지 더한 자산 — 순위표에 쓴다.
+    /// 집·장비·가구 값까지 더한 자산 — 순위표에 쓴다.
     pub fn worth(&self) -> i64 {
         let mut v = self.money;
         for t in 1..self.house.clamp(1, 4) as usize {
@@ -166,6 +163,11 @@ impl Wallet {
         }
         for g in 1..=self.gear.min(3) as usize {
             v += GEAR_COST[g];
+        }
+        for (i, f) in FURNITURE.iter().enumerate() {
+            if self.has(i) {
+                v += f.2;
+            }
         }
         v
     }
@@ -214,6 +216,36 @@ pub struct Cheer {
     pub amount: i64,
 }
 
+/// 한 주자의 달리기 성향 — 출발 때 정해지지만 속도는 달리는 내내 바뀐다.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Runner {
+    /// 처음 속도(m/s) — 성격·장비·기운
+    pub base: f32,
+    /// 체력(0.55..1) — 낮을수록 뒤로 갈수록 처진다
+    pub stamina: f32,
+    /// 막판 스퍼트 세기(0..0.3)
+    pub kick: f32,
+    /// 스퍼트가 터지는 진행도(0.68..0.9)
+    pub kick_at: f32,
+    /// 속도 물결의 위상
+    pub phase: f32,
+}
+
+impl Runner {
+    /// 진행도 `p`, 달린 시간 `t` 에서의 순간 속도(m/s).
+    pub fn pace(&self, p: f32, t: f32) -> f32 {
+        let fatigue = 1.0 - (1.0 - self.stamina) * 0.42 * p.clamp(0.0, 1.0);
+        let kick = if p >= self.kick_at {
+            // 스퍼트는 0.04 구간에 걸쳐 차오른다.
+            self.kick * ((p - self.kick_at) / 0.04).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let wobble = 1.0 + 0.045 * (t * 1.35 + self.phase).sin();
+        (self.base * fatigue * (1.0 + kick) * wobble).max(0.5)
+    }
+}
+
 /// 1:1 내기 한 판.
 #[derive(Clone, Debug)]
 pub struct Race {
@@ -225,8 +257,9 @@ pub struct Race {
     pub t: f32,
     /// 0..1 한 바퀴 진행도
     pub progress: [f32; 2],
-    /// 초당 진행도
+    /// 지금 순간 속도(m/s) — 화면 중계용
     pub speed: [f32; 2],
+    pub runners: [Runner; 2],
     /// 두 주자가 건 판돈(같은 값)
     pub stake: i64,
     pub bets: Vec<Cheer>,
@@ -235,10 +268,23 @@ pub struct Race {
     pub note: String,
     /// 제안한 쪽 (0 = a)
     pub proposer: u8,
+    /// 지금 앞선 주자(0/1)
+    pub leader: u8,
+    /// 선두가 바뀐 횟수(역전)
+    pub lead_changes: u16,
+    /// 스퍼트가 터졌는가
+    pub kicked: [bool; 2],
 }
 
 impl Race {
     pub fn new(seq: u64, a: usize, b: usize, stake: i64, proposer: u8) -> Self {
+        let r = Runner {
+            base: 4.0,
+            stamina: 0.8,
+            kick: 0.1,
+            kick_at: 0.8,
+            phase: 0.0,
+        };
         Race {
             seq,
             a,
@@ -246,12 +292,16 @@ impl Race {
             phase: Phase::Call,
             t: 0.0,
             progress: [0.0, 0.0],
-            speed: [0.0; 2],
+            speed: [r.base; 2],
+            runners: [r, r],
             stake,
             bets: Vec::new(),
             winner: None,
             note: String::new(),
             proposer,
+            leader: 0,
+            lead_changes: 0,
+            kicked: [false; 2],
         }
     }
 
@@ -269,6 +319,32 @@ impl Race {
             Some(0)
         } else if id == self.b {
             Some(1)
+        } else {
+            None
+        }
+    }
+
+    /// 달리는 중 dt 초를 진행한다. 결승선을 먼저 지난 주자가 있으면 그 슬롯을 돌려준다.
+    /// 역전(초반 15% 이후 선두 교체)이 나면 `lead_changes` 가 오른다.
+    pub fn run(&mut self, dt: f32) -> Option<u8> {
+        self.t += dt;
+        for s in 0..2 {
+            let v = self.runners[s].pace(self.progress[s], self.t);
+            self.speed[s] = v;
+            self.progress[s] += v / LAP_LENGTH * dt;
+            if self.progress[s] >= self.runners[s].kick_at && !self.kicked[s] {
+                self.kicked[s] = true;
+            }
+        }
+        let lead = if self.progress[0] >= self.progress[1] { 0 } else { 1 };
+        if lead != self.leader {
+            if self.progress[0].max(self.progress[1]) > 0.15 {
+                self.lead_changes += 1;
+            }
+            self.leader = lead;
+        }
+        if self.progress[0] >= 1.0 || self.progress[1] >= 1.0 {
+            Some(lead)
         } else {
             None
         }
@@ -296,6 +372,7 @@ pub struct Settlement {
 ///
 /// * 아무도 이긴 쪽에 걸지 않았으면 응원금은 그대로 돌려준다(수수료 없음).
 /// * 진 쪽 응원금이 없으면(모두 같은 편) 응원금도 그대로 돌려준다.
+/// * 나눗셈 끝전(몇 원)은 심판 수수료에 얹어 돈이 한 푼도 사라지지 않게 한다.
 pub fn settle(stake: i64, winner: u8, bets: &[Cheer]) -> Settlement {
     let stake = stake.max(0);
     let pot = stake.saturating_mul(2);
@@ -329,6 +406,8 @@ pub fn settle(stake: i64, winner: u8, bets: &[Cheer]) -> Settlement {
                     .push((b.who, b.amount + pool * b.amount / win_stake));
             }
         }
+        let paid: i64 = out.payouts.iter().map(|(_, v)| *v).sum();
+        out.cheer_fee += total - out.cheer_fee - paid; // 끝전
     } else {
         // 맞힌 사람이 없거나 모두 같은 편 — 건 돈만 그대로 돌려준다.
         for b in bets {
@@ -380,7 +459,7 @@ pub fn race_urge(key: &str) -> f32 {
     }
 }
 
-/// 성격별로 상점에 들르고 싶어 하는 정도.
+/// 성격별로 상가에 들르고 싶어 하는 정도.
 pub fn shop_urge(key: &str) -> f32 {
     match key {
         "strict" => 1.35,
@@ -396,11 +475,48 @@ pub fn shop_urge(key: &str) -> f32 {
     }
 }
 
-/// 상점에서 무엇을 살지 — 장비와 집을 번갈아 올린다(싼 장비부터).
+/// 성격별 카페 사랑.
+pub fn cafe_urge(key: &str) -> f32 {
+    match key {
+        "affectionate" => 1.5,
+        "caring" => 1.3,
+        "easygoing" => 1.25,
+        "curious" => 1.1,
+        "hungry" => 1.0,
+        "lively" => 0.9,
+        "sleepy" => 0.9,
+        "timid" => 0.7,
+        "mischief" => 0.8,
+        _ => 0.6, // strict
+    }
+}
+
+/// 성격별 막판 스퍼트 성향(0..1).
+pub fn kick_urge(key: &str) -> f32 {
+    match key {
+        "lively" => 0.95,
+        "mischief" => 0.85,
+        "strict" => 0.7,
+        "curious" => 0.6,
+        "hungry" => 0.55,
+        "affectionate" => 0.5,
+        "caring" => 0.45,
+        "timid" => 0.4,
+        "easygoing" => 0.3,
+        _ => 0.25,
+    }
+}
+
+// ---------------------------------------------------------------- 상가
+
+/// 상가에서 사는 것. 어느 가게인지는 [`Purchase::shop`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Purchase {
     Gear(u8),
     House(u8),
+    Furniture(u8),
+    Food(u8),
+    Drink(u8),
 }
 
 impl Purchase {
@@ -408,6 +524,9 @@ impl Purchase {
         match self {
             Purchase::Gear(g) => GEAR_NAMES[g.min(3) as usize],
             Purchase::House(h) => HOUSE_NAMES[(h.clamp(1, 4) - 1) as usize],
+            Purchase::Furniture(f) => FURNITURE[(f as usize).min(FURNITURE.len() - 1)].0,
+            Purchase::Food(f) => FOODS[(f as usize).min(FOODS.len() - 1)].0,
+            Purchase::Drink(d) => DRINKS[(d as usize).min(DRINKS.len() - 1)].0,
         }
     }
 
@@ -415,28 +534,80 @@ impl Purchase {
         match self {
             Purchase::Gear(g) => GEAR_COST[g.min(3) as usize],
             Purchase::House(h) => HOUSE_COST[(h.clamp(1, 4) - 1) as usize],
+            Purchase::Furniture(f) => FURNITURE[(f as usize).min(FURNITURE.len() - 1)].2,
+            Purchase::Food(f) => FOODS[(f as usize).min(FOODS.len() - 1)].1,
+            Purchase::Drink(d) => DRINKS[(d as usize).min(DRINKS.len() - 1)].1,
+        }
+    }
+
+    /// 파는 가게(layout::SHOPS 의 id) — 장비 0 · 건축 1 · 가구 2 · 마트 3 · 카페 4.
+    pub fn shop(self) -> usize {
+        match self {
+            Purchase::Gear(_) => 0,
+            Purchase::House(_) => 1,
+            Purchase::Furniture(_) => 2,
+            Purchase::Food(_) => 3,
+            Purchase::Drink(_) => 4,
+        }
+    }
+
+    /// 지갑에 반영한다(돈은 부르는 쪽이 옮긴다).
+    pub fn apply(self, w: &mut Wallet) {
+        match self {
+            Purchase::Gear(g) => w.gear = g.min(3),
+            Purchase::House(h) => w.house = h.clamp(1, 4),
+            Purchase::Furniture(f) => w.furniture |= 1 << (f as usize).min(FURNITURE.len() - 1),
+            Purchase::Food(_) | Purchase::Drink(_) => {}
+        }
+    }
+
+    /// 사면 기운이 얼마나 차는가.
+    pub fn energy(self) -> f32 {
+        match self {
+            Purchase::Food(f) => FOODS[(f as usize).min(FOODS.len() - 1)].2,
+            Purchase::Drink(_) => 0.08,
+            _ => 0.0,
         }
     }
 }
 
-/// 지금 살 만한 것이 있으면 고른다. 사고도 `reserve` 는 남긴다.
+/// 큰 살림(장비·집·가구) 중 지금 살 만한 것 — 가장 뒤처진 쪽부터. 사고도 `reserve` 는 남긴다.
 pub fn plan_purchase(w: &Wallet, reserve: i64) -> Option<Purchase> {
+    let afford = |p: i64| w.money - p >= reserve;
     let gear = w
         .next_gear_cost()
-        .filter(|p| w.money - p >= reserve)
-        .map(|_| Purchase::Gear(w.gear + 1));
+        .filter(|&p| afford(p))
+        .map(|_| (w.gear as f32, Purchase::Gear(w.gear + 1)));
     let house = w
         .next_house_cost()
-        .filter(|p| w.money - p >= reserve)
-        .map(|_| Purchase::House(w.house + 1));
-    match (gear, house) {
-        // 단계가 뒤처진 쪽을 먼저 — 오두막이 오래 남지 않게.
-        (Some(g), Some(_)) if w.gear <= w.house => Some(g),
-        (Some(_), Some(h)) => Some(h),
-        (Some(g), None) => Some(g),
-        (None, Some(h)) => Some(h),
-        (None, None) => None,
+        .filter(|&p| afford(p))
+        .map(|_| ((w.house - 1) as f32, Purchase::House(w.house + 1)));
+    let furniture = w
+        .next_furniture()
+        .filter(|&i| afford(FURNITURE[i].2))
+        // 가구는 두 개를 한 단계로 친다 — 장비·집보다 너무 앞서지 않게.
+        .map(|i| (w.furniture_count() as f32 * 0.5, Purchase::Furniture(i as u8)));
+    [gear, house, furniture]
+        .into_iter()
+        .flatten()
+        .min_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal))
+        .map(|(_, p)| p)
+}
+
+/// 기운이 떨어졌을 때 마트에서 살 먹을거리(배고플수록 큰 것).
+pub fn plan_snack(w: &Wallet, energy: f32) -> Option<Purchase> {
+    if energy > 0.8 {
+        return None;
     }
+    let pick = if energy < 0.45 { 2 } else if energy < 0.62 { 1 } else { 0 };
+    let p = Purchase::Food(pick);
+    (w.money - p.price() >= RESERVE / 4).then_some(p)
+}
+
+/// 카페 한 잔 — 메뉴는 로봇마다 다르게(id 로 고른다).
+pub fn plan_drink(w: &Wallet, id: usize) -> Option<Purchase> {
+    let p = Purchase::Drink((id % DRINKS.len()) as u8);
+    (w.money - p.price() >= RESERVE / 4).then_some(p)
 }
 
 /// 잔고가 바닥에 가까워 알바가 필요한가.
@@ -444,27 +615,207 @@ pub fn needs_job(money: i64) -> bool {
     money < POOR_LINE
 }
 
-/// 트랙 속도(초당 진행도) — 성격 속도·기운·장비로 정해진다.
+// ---------------------------------------------------------------- 알바
+
+/// 알바 종류 — 누가 품삯을 주는지까지.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Job {
+    /// 상가 배달 — 상인이 준다
+    Delivery,
+    /// 공원 정리 — 상인(상가 번영회)이 준다
+    Park,
+    /// 트랙 정비 — 심판이 준다
+    Track,
+}
+
+impl Job {
+    pub fn from_u8(k: u8) -> Job {
+        match k {
+            0 => Job::Delivery,
+            1 => Job::Park,
+            _ => Job::Track,
+        }
+    }
+
+    pub fn as_u8(self) -> u8 {
+        match self {
+            Job::Delivery => 0,
+            Job::Park => 1,
+            Job::Track => 2,
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Job::Delivery => "상가 배달 알바",
+            Job::Park => "공원 정리 알바",
+            Job::Track => "트랙 정비 알바",
+        }
+    }
+
+    /// 품삯을 주는 쪽 — true 면 심판, false 면 상인.
+    pub fn paid_by_referee(self) -> bool {
+        self == Job::Track
+    }
+}
+
+/// 품삯 출처. 고용주에게 돈이 없으면 다른 고용주가, 둘 다 없으면 마을 지원금.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Payer {
+    Referee,
+    Merchant,
+    /// 마을 지원금 — 둘 다 바닥일 때만(새로 생기는 돈)
+    Support,
+}
+
+/// 누가 품삯을 낼지 정한다. 고용주는 품삯을 주고도 `RESERVE` 를 남겨야 한다.
+pub fn wage_payer(job: Job, referee_money: i64, merchant_money: i64) -> Payer {
+    let can = |m: i64| m - JOB_PAY >= RESERVE;
+    let first = if job.paid_by_referee() { Payer::Referee } else { Payer::Merchant };
+    let money = |p: Payer| match p {
+        Payer::Referee => referee_money,
+        _ => merchant_money,
+    };
+    let second = if first == Payer::Referee { Payer::Merchant } else { Payer::Referee };
+    if can(money(first)) {
+        first
+    } else if can(money(second)) {
+        second
+    } else {
+        Payer::Support
+    }
+}
+
+/// 어떤 알바를 할까 — 돈이 많은 고용주 쪽 일이 더 자주 난다.
+pub fn pick_job(roll: f32, referee_money: i64, merchant_money: i64) -> Job {
+    let total = (referee_money + merchant_money).max(1) as f32;
+    let track_share = (referee_money as f32 / total).clamp(0.15, 0.7);
+    if roll < track_share {
+        Job::Track
+    } else if roll < track_share + (1.0 - track_share) * 0.55 {
+        Job::Delivery
+    } else {
+        Job::Park
+    }
+}
+
+// ---------------------------------------------------------------- 트랙 속도
+
+/// 처음 속도(m/s) — 성격 속도·장비·기운으로 정해진다. 한 바퀴(약 138 m)에 25~38초.
 pub fn race_speed(design_speed: f32, gear: u8, energy: f32) -> f32 {
-    let base = 0.115 + design_speed.clamp(0.0, 1.0) * 0.075;
-    let gear_bonus = GEAR_SPEED[gear.min(3) as usize];
-    let energy_bonus = (energy.clamp(0.0, 1.0) - 0.4).max(0.0) * 0.05;
-    base + gear_bonus + energy_bonus
+    let base = 3.6 + design_speed.clamp(0.0, 1.0) * 1.8;
+    let gear_bonus = 1.0 + GEAR_SPEED[gear.min(3) as usize];
+    let energy_bonus = (energy.clamp(0.0, 1.0) - 0.4).max(0.0) * 0.6;
+    base * gear_bonus + energy_bonus
+}
+
+/// 주자 성향을 정한다. `r1..r3` 은 0..1 난수.
+pub fn make_runner(design_speed: f32, gear: u8, energy: f32, key: &str, r1: f32, r2: f32, r3: f32) -> Runner {
+    Runner {
+        base: race_speed(design_speed, gear, energy),
+        stamina: (0.55 + energy.clamp(0.0, 1.0) * 0.25 + r1 * 0.2).min(1.0),
+        kick: (kick_urge(key) * 0.22 + r2 * 0.1).min(0.3),
+        kick_at: 0.68 + r3 * 0.22,
+        phase: r1 * std::f32::consts::TAU,
+    }
 }
 
 /// 이 주자가 이길 것 같은 정도(관전 로봇의 응원 판단용).
 pub fn form_score(speed: f32, win_rate: f32, noise: f32) -> f32 {
-    speed * 3.4 + win_rate * 0.9 + noise
+    speed * 0.7 + win_rate * 0.9 + noise
+}
+
+// ---------------------------------------------------------------- 거래 장부
+
+/// 장부 한 줄의 종류.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DealKind {
+    /// 상가 구매 (who → 상인)
+    Buy,
+    /// 트랙 내기 상금/판돈
+    Race,
+    /// 응원 배당
+    Cheer,
+    /// 알바 품삯 (고용주 → who)
+    Job,
+    /// 마을 지원금
+    Support,
+}
+
+impl DealKind {
+    pub fn key(self) -> &'static str {
+        match self {
+            DealKind::Buy => "buy",
+            DealKind::Race => "race",
+            DealKind::Cheer => "cheer",
+            DealKind::Job => "job",
+            DealKind::Support => "support",
+        }
+    }
+
+    pub fn from_u8(k: u8) -> DealKind {
+        match k {
+            0 => DealKind::Buy,
+            1 => DealKind::Race,
+            2 => DealKind::Cheer,
+            3 => DealKind::Job,
+            _ => DealKind::Support,
+        }
+    }
+
+    pub fn as_u8(self) -> u8 {
+        match self {
+            DealKind::Buy => 0,
+            DealKind::Race => 1,
+            DealKind::Cheer => 2,
+            DealKind::Job => 3,
+            DealKind::Support => 4,
+        }
+    }
+}
+
+/// 거래 장부 한 줄 — `who` 의 돈이 `amount` 만큼 바뀌었다(+ 받음, - 냄).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Deal {
+    pub seq: u64,
+    pub clock: f32,
+    pub kind: DealKind,
+    pub who: usize,
+    /// 거래 상대(상인·심판·주자). 없으면 who 와 같다.
+    pub other: usize,
+    /// 상가 구매면 가게 id
+    pub shop: Option<u8>,
+    /// 산 물건·알바 이름 등
+    pub item: String,
+    pub amount: i64,
+    /// 거래 뒤 who 의 잔고
+    pub balance: i64,
+}
+
+/// 장부를 몇 줄까지 들고 있을지(저장도 이만큼).
+pub const LEDGER_KEEP: usize = 80;
+
+/// 가게별 장사 기록.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ShopBook {
+    pub revenue: i64,
+    pub sales: u32,
 }
 
 /// 만 원 단위 짧은 표기 — "1,024만" / "82만" / "9,800원".
 pub fn short_money(money: i64) -> String {
-    let m = money.max(0);
-    if m >= 10_000 {
+    let neg = money < 0;
+    let m = money.abs();
+    let body = if m >= 10_000 {
         let man = (m as f64 / 10_000.0).round() as i64;
         format!("{}만", grouped(man))
     } else {
         format!("{}원", grouped(m))
+    };
+    if neg {
+        format!("-{body}")
+    } else {
+        body
     }
 }
 
@@ -518,9 +869,8 @@ mod tests {
             Cheer { who: 5, on: 1, amount: 100_000 },
         ];
         let s = settle(500_000, 0, &bets);
-        assert_eq!(s.cheer_fee, 5_000); // 진 쪽 응원금 10만의 5%
-        // 이긴 편 응원금 150,000 이 95,000 을 건 비율대로 나눠 갖는다:
-        // 100k → 100,000 + 63,333 = 163,333 / 50k → 50,000 + 31,666 = 81,666
+        // 진 쪽 응원금 10만의 5% = 5,000 + 나눗셈 끝전 1원
+        assert_eq!(s.cheer_fee, 5_001);
         let paid = |who: usize| s.payouts.iter().find(|(w, _)| *w == who).map(|(_, v)| *v);
         assert_eq!(paid(3), Some(163_333));
         assert_eq!(paid(4), Some(81_666));
@@ -528,7 +878,7 @@ mod tests {
     }
 
     #[test]
-    fn cheering_money_stays_inside_the_village() {
+    fn cheering_money_stays_inside_the_village_to_the_won() {
         let bets = [
             Cheer { who: 1, on: 0, amount: 100_000 },
             Cheer { who: 2, on: 1, amount: 70_000 },
@@ -537,8 +887,8 @@ mod tests {
         let s = settle(300_000, 1, &bets);
         let refunded: i64 = s.payouts.iter().map(|(_, v)| *v).sum();
         let paid_in: i64 = bets.iter().map(|b| b.amount).sum();
-        // 돌려준 돈 + 심판이 가져간 수수료 = 들어온 응원금 (반올림 먼지 < 3원)
-        assert!((refunded + s.cheer_fee - paid_in).abs() <= 3, "{s:?}");
+        // 돌려준 돈 + 심판이 가져간 수수료 = 들어온 응원금 (끝전까지 정확히)
+        assert_eq!(refunded + s.cheer_fee, paid_in, "{s:?}");
     }
 
     #[test]
@@ -562,23 +912,34 @@ mod tests {
     }
 
     #[test]
-    fn shop_buys_gear_and_house_in_turn_without_going_broke() {
-        let mut w = Wallet::new(20_000_000);
+    fn shopping_raises_gear_house_and_furniture_in_turn_without_going_broke() {
+        let mut w = Wallet::new(30_000_000);
         let mut bought = Vec::new();
-        for _ in 0..8 {
+        for _ in 0..20 {
             let Some(p) = plan_purchase(&w, RESERVE) else { break };
             assert!(w.money - p.price() >= RESERVE, "생활비를 남겨야 한다");
-            (w.money, w.gear, w.house) = match p {
-                Purchase::Gear(g) => (w.money - GEAR_COST[g as usize], g, w.house),
-                Purchase::House(h) => (w.money - HOUSE_COST[h as usize - 1], w.gear, h),
-            };
+            w.money -= p.price();
+            p.apply(&mut w);
             bought.push(p.name());
         }
-        assert_eq!(bought, vec!["운동화", "터보칩", "2층집", "부스터", "정원집", "저택"]);
+        // 장비·집·가구가 골고루 오른다 — 한쪽만 먼저 다 사지 않는다.
+        assert_eq!(&bought[..3], &["운동화", "2층집", "침대"], "{bought:?}");
         assert_eq!(w.gear, 3);
         assert_eq!(w.house, 4);
+        assert_eq!(w.furniture_count(), 6, "저택에는 가구 6개가 다 들어간다");
         assert!(w.money > 0);
         assert_eq!(plan_purchase(&w, RESERVE), None, "다 사면 더 안 산다");
+    }
+
+    #[test]
+    fn a_small_house_has_room_for_only_a_little_furniture() {
+        let mut w = Wallet::new(START_MONEY);
+        w.furniture = 0b11; // 침대·화분
+        assert_eq!(w.room_left(), 0, "오두막은 가구 두 개");
+        assert_eq!(w.next_furniture(), None);
+        w.house = 2;
+        assert_eq!(w.next_furniture(), Some(2), "2층집이면 책장을 들인다");
+        assert!(w.worth() > START_MONEY);
     }
 
     #[test]
@@ -590,29 +951,73 @@ mod tests {
     }
 
     #[test]
-    fn track_lap_makes_a_full_ellipse() {
-        let p0 = track_point(0.0, 1.0);
-        let p25 = track_point(0.25, 1.0);
-        let p50 = track_point(0.5, 1.0);
-        assert!((p0.0 - (TRACK_CX + LANE_X + LANE_OFFSET)).abs() < 1e-4);
-        assert!(p25.1 > 0.0 && p25.0 < p0.0);
-        assert!(p50.0 < TRACK_CX && p50.1.abs() < 1e-3);
-        // 두 주자의 차선은 서로 겹치지 않는다.
-        let inner = track_point(0.0, -1.0);
-        assert!(inner.0 < p0.0);
-        assert_ne!(start_point(0), start_point(1));
+    fn snacks_and_drinks_are_cheap_and_restore_energy() {
+        let w = Wallet::new(START_MONEY);
+        assert_eq!(plan_snack(&w, 0.95), None, "배부르면 안 산다");
+        let big = plan_snack(&w, 0.2).unwrap();
+        let small = plan_snack(&w, 0.65).unwrap();
+        assert!(big.energy() > small.energy());
+        assert_eq!(big.shop(), 3);
+        let d = plan_drink(&w, 7).unwrap();
+        assert_eq!(d.shop(), 4);
+        assert!(d.price() < 10_000);
     }
 
     #[test]
-    fn gear_makes_a_robot_faster_and_worth_more() {
-        let plain = Wallet::new(START_MONEY);
-        let mut geared = Wallet::new(START_MONEY);
-        geared.gear = 3;
+    fn wages_come_from_the_employer_and_support_only_when_both_are_broke() {
+        assert_eq!(wage_payer(Job::Track, 3_000_000, 3_000_000), Payer::Referee);
+        assert_eq!(wage_payer(Job::Delivery, 3_000_000, 3_000_000), Payer::Merchant);
+        // 고용주가 바닥이면 다른 고용주가 낸다.
+        assert_eq!(wage_payer(Job::Track, 100_000, 3_000_000), Payer::Merchant);
+        assert_eq!(wage_payer(Job::Park, 3_000_000, 100_000), Payer::Referee);
+        assert_eq!(wage_payer(Job::Park, 100_000, 100_000), Payer::Support);
+        // 돈 많은 고용주의 일이 더 자주 난다.
+        let rich_ref = (0..100).filter(|k| pick_job(*k as f32 / 100.0, 9_000_000, 1_000_000) == Job::Track).count();
+        let poor_ref = (0..100).filter(|k| pick_job(*k as f32 / 100.0, 1_000_000, 9_000_000) == Job::Track).count();
+        assert!(rich_ref > poor_ref, "{rich_ref} {poor_ref}");
+    }
+
+    #[test]
+    fn a_lap_takes_about_half_a_minute() {
+        for (spd, gear, energy) in [(0.2, 0, 0.3), (0.85, 3, 1.0), (0.5, 1, 0.7)] {
+            let v = race_speed(spd, gear, energy);
+            let lap = LAP_LENGTH / v;
+            assert!((20.0..42.0).contains(&lap), "{spd} {gear}: {lap}s");
+        }
         assert!(race_speed(0.5, 3, 0.8) > race_speed(0.5, 0, 0.8));
-        assert!(geared.worth() > plain.worth());
-        assert!(geared.speed_bonus() > 0.0);
-        assert_eq!(plain.house_name(), "오두막");
-        assert_eq!(geared.gear_name(), "부스터");
+    }
+
+    #[test]
+    fn stamina_and_kick_make_comebacks_possible() {
+        // 빨리 출발하지만 지구력이 약한 주자 vs 느리지만 스퍼트가 센 주자
+        let hare = Runner { base: 4.9, stamina: 0.55, kick: 0.0, kick_at: 0.95, phase: 0.0 };
+        let tortoise = Runner { base: 4.55, stamina: 1.0, kick: 0.25, kick_at: 0.72, phase: 1.0 };
+        let mut r = Race::new(1, 0, 1, 200_000, 0);
+        r.runners = [hare, tortoise];
+        let mut winner = None;
+        let mut steps = 0;
+        while winner.is_none() && steps < 10_000 {
+            winner = r.run(0.05);
+            steps += 1;
+        }
+        assert_eq!(winner, Some(1), "뒤에서 따라잡아 이긴다");
+        assert!(r.lead_changes >= 1, "역전이 기록된다");
+        assert!(r.kicked[1]);
+        // 같은 처음 속도가 늘 같은 결과를 내지 않는다(물결·체력·스퍼트).
+        assert!(hare.pace(0.9, 3.0) < hare.pace(0.1, 3.0));
+        assert!(tortoise.pace(0.9, 3.0) > tortoise.pace(0.5, 3.0));
+    }
+
+    #[test]
+    fn purchases_name_their_shop() {
+        assert_eq!(Purchase::Gear(1).shop(), 0);
+        assert_eq!(Purchase::House(2).shop(), 1);
+        assert_eq!(Purchase::Furniture(0).shop(), 2);
+        assert_eq!(Purchase::Furniture(4).name(), "TV");
+        assert_eq!(Purchase::House(2).price(), 1_000_000);
+        let mut w = Wallet::new(START_MONEY);
+        Purchase::Furniture(5).apply(&mut w);
+        assert!(w.has(5));
     }
 
     #[test]
@@ -620,5 +1025,6 @@ mod tests {
         assert_eq!(short_money(10_000_000), "1,000만");
         assert_eq!(short_money(8_234_000), "823만");
         assert_eq!(short_money(9_800), "9,800원");
+        assert_eq!(short_money(-180_000), "-18만");
     }
 }

@@ -10,10 +10,12 @@
 //! 외부 크레이트는 0개다. `Cargo.toml` 의 `[dependencies]` 가 비어 있어야 한다.
 
 pub mod brain;
+pub mod chest;
 pub mod corpus;
 pub mod econ;
 pub mod encoder;
 pub mod json;
+pub mod layout;
 pub mod lexicon;
 pub mod net;
 pub mod rng;

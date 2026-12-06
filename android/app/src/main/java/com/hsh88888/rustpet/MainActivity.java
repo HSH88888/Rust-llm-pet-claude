@@ -48,6 +48,9 @@ public class MainActivity extends android.app.Activity implements RecognitionLis
     private TextView statusText;
     private EditText input;
     private Button micButton;
+    /** 마을만 보이는 전체 화면 */
+    private LinearLayout rootView;
+    private boolean fullscreen = false;
     private Button focusButton;
     private Button assetButton;
     private TextView walletText;
@@ -110,6 +113,7 @@ public class MainActivity extends android.app.Activity implements RecognitionLis
 
     private View buildUi() {
         LinearLayout root = new LinearLayout(this);
+        rootView = root;
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(BG);
         root.setPadding(pad, pad, pad, pad);
@@ -125,7 +129,11 @@ public class MainActivity extends android.app.Activity implements RecognitionLis
                 top = insets.getSystemWindowInsetTop();
                 bottom = insets.getSystemWindowInsetBottom();
             }
-            v.setPadding(pad, pad + top, pad, pad + bottom);
+            if (fullscreen) {
+                v.setPadding(0, 0, 0, 0);
+            } else {
+                v.setPadding(pad, pad + top, pad, pad + bottom);
+            }
             return insets;
         });
 
@@ -136,7 +144,7 @@ public class MainActivity extends android.app.Activity implements RecognitionLis
         LinearLayout titles = new LinearLayout(this);
         titles.setOrientation(LinearLayout.VERTICAL);
         titleText = new TextView(this);
-        titleText.setText("🤖 러스트 펫 120");
+        titleText.setText("🤖 러스트 펫 Claude");
         titleText.setTextSize(20f);
         titleText.setTextColor(0xFF2E2634);
         titleText.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
@@ -172,6 +180,7 @@ public class MainActivity extends android.app.Activity implements RecognitionLis
             }
             updateInfo();
         });
+        petView.setOnFullscreen(this::toggleFullscreen);
         LinearLayout.LayoutParams petLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
         petLp.topMargin = dp(6);
@@ -314,6 +323,51 @@ public class MainActivity extends android.app.Activity implements RecognitionLis
         if (world != null) {
             logText.setText(world.economyLine());
         }
+    }
+
+    /** 전체 화면 — 3D 마을 말고는 모두 숨기고 상태 표시줄·내비게이션 바도 감춘다. */
+    private void toggleFullscreen() {
+        setFullscreen(!fullscreen);
+    }
+
+    private void setFullscreen(boolean on) {
+        fullscreen = on;
+        for (int i = 0; i < rootView.getChildCount(); i++) {
+            View child = rootView.getChildAt(i);
+            if (child != petView) child.setVisibility(on ? View.GONE : View.VISIBLE);
+        }
+        LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) petView.getLayoutParams();
+        lp.topMargin = on ? 0 : dp(6);
+        lp.bottomMargin = on ? 0 : dp(4);
+        petView.setLayoutParams(lp);
+        petView.setRounded(!on);
+        if (Build.VERSION.SDK_INT >= 30) {
+            android.view.WindowInsetsController c = getWindow().getInsetsController();
+            if (c != null) {
+                if (on) {
+                    c.hide(WindowInsets.Type.systemBars());
+                    c.setSystemBarsBehavior(android.view.WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                } else {
+                    c.show(WindowInsets.Type.systemBars());
+                }
+            }
+        } else {
+            getWindow().getDecorView().setSystemUiVisibility(on
+                    ? (View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                    | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY | View.SYSTEM_UI_FLAG_LAYOUT_STABLE)
+                    : View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR);
+        }
+        rootView.requestApplyInsets();
+        petView.setFullscreen(on);
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (fullscreen) {
+            setFullscreen(false);
+            return;
+        }
+        super.onBackPressed();
     }
 
     private void toggleFocus() {

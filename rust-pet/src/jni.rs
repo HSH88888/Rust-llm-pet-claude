@@ -112,6 +112,15 @@ pub extern "system" fn Java_com_hsh88888_rustpet_NativePet_nativeVersion(
     json_guard!(env, json::version_json())
 }
 
+/// 마을 배치 + 가슴 LED 120상태 프레임 — 화면이 처음 한 번 받아 둔다.
+#[no_mangle]
+pub extern "system" fn Java_com_hsh88888_rustpet_NativePet_nativeScene(
+    env: JniEnv,
+    _class: JObject,
+) -> JString {
+    json_guard!(env, json::scene_json())
+}
+
 #[no_mangle]
 pub extern "system" fn Java_com_hsh88888_rustpet_NativePet_nativeOpen(
     env: JniEnv,

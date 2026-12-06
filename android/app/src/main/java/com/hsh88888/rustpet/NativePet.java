@@ -30,6 +30,9 @@ public final class NativePet {
 
     public static native String nativeVersion();
 
+    /** 마을 배치(집·상가·트랙·나무…)와 가슴 LED 120상태 프레임 — 러스트가 정한다. */
+    public static native String nativeScene();
+
     public static native long nativeOpen(String dir);
 
     public static native String nativeReact(long handle, String text);
