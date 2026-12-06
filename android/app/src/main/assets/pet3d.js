@@ -4108,6 +4108,7 @@
     el.value = '';
     if (window.PetBridge && window.PetBridge.say) {
       try { window.PetBridge.say(text); } catch (e) { /* ignore */ }
+      reactFromBar(text);
     } else {
       toast('“' + text + '”');
     }
@@ -4280,7 +4281,7 @@
     if (ledgerTab === 'sum') {
       html += '<h3>📒 마을 살림 요약</h3>';
       html += '<div class="kv"><b>마을 자산</b><span>' + escHtml(moneyText(world.totalWorth || 0)) + '</span></div>';
-      html += '<div class="kv"><b>상가 매출</b><span>' + escHtml(moneyText(total)) + '</span></div>';
+      html += '<div class="kv"><b>상가 6곳 매출</b><span>' + escHtml(moneyText(total)) + '</span></div>';
       html += '<div class="kv"><b>상인 수수료(18%)</b><span>' + escHtml(moneyText(fac.merchant || 0)) + '</span></div>';
       html += '<div class="kv"><b>협동조합 금고</b><span>' + escHtml(moneyText(fac.vault || 0)) + '</span></div>';
       html += '<div class="kv"><b>지금까지 배당</b><span>' + escHtml(moneyText(fac.dividends || 0)) + '</span></div>';
