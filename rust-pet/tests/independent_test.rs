@@ -104,7 +104,7 @@ fn no_network_or_platform_hacks_in_source() {
 
 #[test]
 fn version_and_shape_are_reported() {
-    assert_eq!(rust_pet::VERSION, "1.4.2");
+    assert_eq!(rust_pet::VERSION, "1.4.3");
     assert_eq!(rust_pet::world::ACTOR_COUNT, 15);
     assert_eq!(rust_pet::econ::HOUSE_NAMES.len(), 10);
     assert_eq!(rust_pet::states::states().len(), 120);
