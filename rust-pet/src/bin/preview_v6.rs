@@ -37,7 +37,7 @@ fn main() {
 
     // 공장 안에서 일하는 로봇 두 마리 + 은행에 가는 로봇
     for (k, id) in [5usize, 8].iter().enumerate() {
-        let s = layout::FACTORY_SPOTS[k];
+        let s = layout::factory_spots()[k];
         let p = &mut w.pets[*id];
         p.pos = [s.0, 0.0, s.1];
         p.at_home = false;

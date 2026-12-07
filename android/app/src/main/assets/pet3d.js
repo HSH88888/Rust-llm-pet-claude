@@ -585,6 +585,7 @@
   var TRACK_W = TR.halfWidth;
   var LANE_OFFSET = TR.lane;
   var ST = L.street;                   // 동쪽 상가 거리
+  var BLDS = L.buildings || [];        // 건물 17채의 벽·문·창·가구 (layout.rs)
   var houseAngles = L.houses.map(function (h) { return h.angle; });
   var houses = [];
   function angleGap(a, b) {
@@ -1265,8 +1266,8 @@
     dropShadow(smallTree, 1.1, 0.03);
   })();
 
-  // ---------------------------------------------------------------- 개인 보금자리 10채
-  // 집은 살림에 따라 1단계 오두막 → 2층집 → 정원집 → 저택까지 외형이 실제로 바뀐다.
+  // ---------------------------------------------------------------- 개인 보금자리 10채 (8m × 7m)
+  // 벽·문(2.6m)·창·가구 좌표는 러스트(layout.rs)가 정한다 — 화면은 그대로 그린다.
   var houseGroup = new T.Group();
   scene.add(houseGroup);
 
@@ -1280,236 +1281,293 @@
     });
   }
 
+  var FURN_COLOR = {
+    bed: 0xf3d9a8, shelf: 0xd8e0c8, kitchen: 0xe6ddcd, tv: 0xcfd8ee, piano: 0xbfa9c9,
+    chair: 0xa8c6b0, counter: 0xe8d3ae, atm: 0xb9cfe4, desk: 0xc9a878, safe: 0x9aa7b4,
+    vault: 0x8e9aa8, machine: 0x9fb0c8, conveyor: 0x5d6a7c, warehouse: 0xd9b382, packing: 0xd9b382
+  };
+
+  /** 가구·설비 한 개 — [cx,cz,angle,halfW,halfD,kind,height] 를 그대로 세운다. */
+  function furniturePiece(parent, f) {
+    var cx = f[0], cz = f[1], ang = f[2], hw = f[3], hd = f[4], kind = f[5], h = f[6] || 0.8;
+    var g = new T.Group();
+    g.position.set(cx, 0.24, cz);
+    g.rotation.y = ang;
+    parent.add(g);
+    var col = FURN_COLOR[kind] !== undefined ? FURN_COLOR[kind] : 0xd8cfc0;
+    rbox(g, hw * 2, h, hd * 2, 0.05, col, 0, h / 2, 0, { rough: 0.85 });
+    if (kind === 'bed') {
+      rbox(g, hw * 2 - 0.14, 0.22, hd * 2 - 0.14, 0.08, 0xfff6e6, 0, h + 0.08, 0, { rough: 0.9 });
+      rbox(g, hw * 1.1, 0.16, hd * 0.5, 0.06, 0xffffff, 0, h + 0.24, hd * 0.55, { rough: 0.9 });
+      box(g, hw * 2, h * 0.95, 0.08, 0x9a7654, 0, h / 2, -hd, { rough: 0.8 });
+    } else if (kind === 'shelf') {
+      for (var sh = 1; sh <= 3; sh++) {
+        box(g, hw * 1.9, 0.05, hd * 1.8, 0xa88b62, 0, (h * sh) / 3.2, 0, { rough: 0.8 });
+      }
+      [-hw * 0.55, 0, hw * 0.55].forEach(function (sx, k) {
+        sph(g, 0.11, [0xd9776a, 0xe8c46a, 0x8fc48a][k], sx, h + 0.12, 0, { rough: 0.7 });
+      });
+    } else if (kind === 'kitchen') {
+      box(g, hw * 2 + 0.04, 0.07, hd * 2 + 0.04, 0xf7f1e6, 0, h + 0.02, 0, { rough: 0.6 });
+      box(g, 0.36, 0.05, 0.3, 0x8fa4b8, -hw * 0.4, h + 0.06, 0, { metal: 0.7, rough: 0.3 });
+      for (var kd = 0; kd < 3; kd++) {
+        box(g, hw * 0.5, h * 0.6, 0.03, 0xe0d5c0, -hw * 0.55 + kd * hw * 0.55, h * 0.42, hd, { rough: 0.8 });
+      }
+    } else if (kind === 'tv') {
+      box(g, hw * 1.7, h * 0.55, 0.05, 0x2a3140, 0, h * 0.72, hd * 0.85, { metal: 0.5, rough: 0.3 });
+      var scr = new T.Mesh(new T.PlaneGeometry(hw * 1.55, h * 0.45),
+        new T.MeshBasicMaterial({ color: 0x9fd6ff }));
+      scr.position.set(0, h * 0.72, hd * 0.88);
+      g.add(scr);
+      g.userData.screen = scr;
+    } else if (kind === 'piano') {
+      rbox(g, hw * 2, 0.12, hd * 1.2, 0.03, 0x3a2f3c, 0, h * 0.72, hd * 0.1, { rough: 0.4 });
+      box(g, hw * 1.7, 0.04, 0.16, 0xfffdf4, 0, h * 0.74, hd * 0.62, { rough: 0.5 });
+      [-hw * 0.6, 0, hw * 0.6].forEach(function (sx) {
+        box(g, 0.05, h * 0.72, 0.05, 0x3a2f3c, sx, h * 0.36, hd * 0.1, {});
+      });
+    } else if (kind === 'counter') {
+      box(g, hw * 2 + 0.12, 0.09, hd * 2 + 0.12, 0xfdf6e6, 0, h + 0.03, 0, { rough: 0.55 });
+      for (var cw = 1; cw <= 3; cw++) {
+        var gx = -hw + (hw * 2 * cw) / 4;
+        box(g, 0.05, 0.9, 0.05, 0xd8dde8, gx, h * 0.9, hd, { metal: 0.5 });
+        box(g, hw * 0.5, 0.3, 0.04, 0xe9f4ff, gx, h * 1.15, hd, { rough: 0.2, metal: 0.1 });
+      }
+    } else if (kind === 'atm') {
+      box(g, hw * 1.4, h * 0.45, 0.06, 0x24304a, 0, h * 0.85, hd * 0.9, { metal: 0.5 });
+      box(g, hw * 1.0, 0.04, 0.02, 0x7fe0a0, 0, h * 0.62, hd * 0.95, {});
+    } else if (kind === 'chair') {
+      box(g, hw * 2, 0.14, hd * 1.2, 0x7fae8f, 0, h * 0.8, 0, { rough: 0.7 });
+      box(g, 0.1, h * 0.9, hd * 1.2, 0x6d9c7e, 0, h * 0.5, -hd * 0.4, { rough: 0.7 });
+    } else if (kind === 'desk') {
+      box(g, hw * 2 + 0.06, 0.06, hd * 2 + 0.06, 0x7a5a3e, 0, h + 0.02, 0, { rough: 0.6 });
+      box(g, 0.5, 0.34, 0.04, 0x2f5a44, 0, h + 0.24, -hd * 0.3, { rough: 0.6 });
+    } else if (kind === 'safe' || kind === 'vault') {
+      // 금고 벽·몸체 — 철판 느낌
+      g.traverse(function (o) { if (o.isMesh && o.material && o.material.color) o.material.color.setHex(0x7d8794); });
+      box(g, 0.06, 0.05, hd * 1.6, 0xd8dde8, hw, h * 0.6, 0, { metal: 0.7 });
+    } else if (kind === 'conveyor') {
+      box(g, hw * 2, 0.1, hd * 2, 0x2f3640, 0, h, 0, { metal: 0.4 });
+      for (var rl = 0; rl < 7; rl++) {
+        cyl(g, 0.07, 0.07, hd * 1.9, 0xd8dde8, -hw + 0.25 + rl * ((hw * 2 - 0.5) / 6), h + 0.08, 0, { rx: Math.PI / 2, metal: 0.6, seg: 8 });
+      }
+      for (var lg = 0; lg < 4; lg++) {
+        box(g, 0.08, h, 0.08, 0x54606e, -hw + 0.2 + lg * ((hw * 2 - 0.4) / 3), h / 2, hd * 0.8, { metal: 0.4 });
+      }
+    } else if (kind === 'machine') {
+      box(g, hw * 1.4, h * 0.4, 0.06, 0x2a3140, 0, h * 0.65, hd * 0.92, { metal: 0.4 });
+      var ml = new T.Mesh(sphereGeo(0.07), new T.MeshBasicMaterial({ color: 0x7ee08a }));
+      ml.position.set(hw * 0.6, h * 0.8, hd);
+      g.add(ml);
+      box(g, hw * 1.2, 0.1, hd * 1.4, 0xe6c07a, 0, h + 0.05, 0, { metal: 0.3 });
+    } else if (kind === 'warehouse') {
+      for (var ws = 1; ws <= 3; ws++) {
+        box(g, hw * 1.9, 0.06, hd * 1.9, 0xb9885c, 0, (h * ws) / 3.4, 0, { rough: 0.9 });
+        for (var wb = 0; wb < 3; wb++) {
+          box(g, hw * 0.55, 0.42, hd * 0.55, [0xd8b07a, 0xc9a26a, 0xe0bd8a][wb], -hw * 0.6 + wb * hw * 0.6, (h * ws) / 3.4 + 0.24, 0, { rough: 0.9 });
+        }
+      }
+    } else if (kind === 'packing') {
+      box(g, hw * 2 + 0.05, 0.06, hd * 2 + 0.05, 0xf2e6cf, 0, h + 0.02, 0, { rough: 0.7 });
+      for (var pb = 0; pb < 3; pb++) {
+        box(g, 0.34, 0.26, 0.34, 0xc9a26a, -hw * 0.55 + pb * hw * 0.55, h + 0.19, 0, { rough: 0.9 });
+      }
+    }
+    return g;
+  }
+
+  /** 평면도(spec)의 외벽·창·문틀을 세운다. 돌려주는 값: 벽 재질 목록(집이 비칠 때 쓴다). */
+  function buildSpecWalls(g, spec, wallCol, o) {
+    o = o || {};
+    var H = spec.height;
+    var mats = [];
+    var wallMat = mat(wallCol, { rough: 0.86 });
+    (spec.walls || []).forEach(function (w) {
+      var m = box(g, w[3] * 2, H, w[4] * 2, null, w[0], 0.24 + H / 2, w[1], { material: wallMat });
+      m.rotation.y = w[2];
+      m.receiveShadow = true;
+    });
+    mats.push(wallMat);
+    // 유리창 — 벽은 그대로 막혀 있고 창틀만 얹는다.
+    var glassMat = new T.MeshStandardMaterial({
+      color: 0xcfe8ff, transparent: true, opacity: 0.42, roughness: 0.12, metalness: 0.35, side: T.DoubleSide
+    });
+    (spec.windows || []).forEach(function (win) {
+      var x = win[0], z = win[1], yaw = win[2], half = win[3], sill = win[4], h = win[5];
+      var pane = box(g, half * 2, h, 0.07, null, x, 0.24 + sill + h / 2, z, { material: glassMat, noShadow: true });
+      pane.rotation.y = yaw;
+      box(g, half * 2 + 0.12, 0.07, 0.12, 0xfffdf6, x, 0.24 + sill - 0.02, z, {}).rotation.y = yaw;
+      box(g, half * 2 + 0.12, 0.07, 0.12, 0xfffdf6, x, 0.24 + sill + h + 0.02, z, {}).rotation.y = yaw;
+    });
+    // 문틀 — 문은 비어 있고 기둥·상인방만
+    var dmx = spec.doorMid[0], dmz = spec.doorMid[1];
+    var fx = -Math.sin(spec.angle), fz = -Math.cos(spec.angle);
+    var rx = Math.cos(spec.angle), rz = -Math.sin(spec.angle);
+    var half = spec.door / 2;
+    [-1, 1].forEach(function (s) {
+      box(g, 0.16, 2.3, 0.16, 0xfff6e2, dmx + rx * s * (half + 0.08), 0.24 + 1.15, dmz + rz * s * (half + 0.08), { metal: 0.2, rough: 0.5 });
+    });
+    var lintel = box(g, spec.door + 0.4, 0.2, 0.18, 0xfff6e2, dmx, 0.24 + 2.36, dmz, { metal: 0.2, rough: 0.5 });
+    lintel.rotation.y = spec.angle;
+    return mats;
+  }
+
   /**
-   * 집 한 채 — 살림 단계(1 텐트 … 10 스마트 타워)에 따라 외형·내부 규모가 실제로 바뀐다.
-   * 지붕·벽·문·램프는 단계마다 조금씩 커지고, 5단계부터 2층, 6 테라스, 7 정원,
-   * 8 복층 빌라(양옆 날개), 9 저택(기둥·금띠), 10 스마트 타워(유리 탑)가 더해진다.
+   * 집 한 채 — **8m × 7m** 기본 집(현관 2.6m). 살림 단계에 따라 2층·테라스·울타리·날개·기둥·유리 탑이 더해진다.
    */
   function buildHouse(i, colorHex, tier) {
-    var a = houseAngles[i];
+    var spec = BLDS[2 + i];
     var g = new T.Group();
-    g.position.set(Math.sin(a) * HOUSE_R, 0, Math.cos(a) * HOUSE_R);
-    g.lookAt(0, 0, 0);
     g.userData.houseOwner = i;
     houseGroup.add(g);
-    // 손가락으로 누르기 쉽게 — 보이지 않는 넉넉한 판정 상자
-    var hitBox = new T.Mesh(boxGeo(3.6, 3.4, 3.6), new T.MeshBasicMaterial({ visible: false }));
-    hitBox.position.y = 1.5;
-    g.add(hitBox);
-
+    var a = spec.angle;
     var owner = new T.Color(colorHex);
-    var wall = owner.clone().lerp(new T.Color(0xfff8ec), 0.62);
-    var roofCol = owner.clone().multiplyScalar(0.94);
-    var doorCol = owner.clone().multiplyScalar(0.72);
-    var trim = mat(0x6b5a49, { metal: 0.4, rough: 0.6 });
-    var lampMat = new T.MeshStandardMaterial({ color: 0xfff4d5, emissive: colorHex, emissiveIntensity: 0.7, roughness: 0.35 });
-    var lamp;
-    var halo;
-    var doorGlow;
-    var two = tier >= 5;
-    var floors = tier >= 10 ? 3 : (two ? 2 : 1);
-    var bodyW = 1.0 + Math.min(tier, 10) * 0.075;
-    var bodyH = 0.58 + Math.min(tier, 10) * 0.055;
-    var bodyD = 1.0 + Math.min(tier, 10) * 0.05;
-    var bodyY = 0.14 + bodyH / 2;
-    var topY = 0.14 + bodyH;
+    var wall = owner.clone().lerp(new T.Color(0xfff8ec), 0.68);
+    var roofCol = owner.clone().multiplyScalar(0.92);
+    var H = spec.height;
+    var w = spec.halfW * 2, d = spec.halfD * 2;
 
-    // 기단 + 앞 램프
-    rbox(g, bodyW + 0.62, 0.14, bodyD + 0.56, 0.05, 0xe9d8b8, 0, 0.07, 0, { rough: 0.9 });
-    rbox(g, 0.68, 0.05, 0.62, 0.02, 0xe2cda6, 0, 0.1, bodyD / 2 + 0.5, { rx: 0.22, rough: 0.9 });
+    // 기단 + 마당
+    rbox(g, w + 1.1, 0.24, d + 1.1, 0.06, 0xe6d5b2, spec.cx, 0.12, spec.cz, { rough: 0.94 });
+    rbox(g, w + 2.4, 0.05, d + 2.0, 0.03, 0xdfe8c8, spec.cx, 0.03, spec.cz, { rough: 0.96 });
+    // 집 안 바닥
+    box(g, w - 0.2, 0.05, d - 0.2, 0xf3e9d6, spec.cx, 0.245, spec.cz, { rough: 0.95 });
 
-    if (tier <= 1) {
-      // 1단계 — 텐트: 천막 + 장대 + 모닥불
-      var tent = new T.Mesh(new T.ConeGeometry(1.15, 1.35, 4), mat(owner.clone().lerp(new T.Color(0xfff8ec), 0.25), { rough: 0.9 }));
-      tent.rotation.y = Math.PI / 4;
-      tent.position.y = 0.75;
-      tent.castShadow = true;
-      g.add(tent);
-      var flap = new T.Mesh(new T.CircleGeometry(0.42, 16, 0, Math.PI), mat(doorCol, { rough: 0.8 }));
-      flap.position.set(0, 0.42, 0.78);
-      flap.rotation.x = -0.2;
-      g.add(flap);
-      cyl(g, 0.03, 0.03, 2.2, 0x8a7358, 0, 1.1, 0.05, { seg: 6 });
-      cyl(g, 0.03, 0.03, 1.1, 0x8a7358, 0.55, 1.62, 0.05, { rz: Math.PI / 2, seg: 6 });
-      box(g, 0.5, 0.05, 0.5, 0x8a7358, 1.15, 0.03, 0.75, {});
-      var fire = new T.Mesh(new T.ConeGeometry(0.16, 0.34, 6), new T.MeshBasicMaterial({ color: 0xffa94d }));
-      fire.position.set(1.15, 0.2, 0.75);
-      g.add(fire);
-      doorGlow = new T.Mesh(new T.PlaneGeometry(0.3, 0.3),
-        new T.MeshBasicMaterial({ color: 0xffe6b4, transparent: true, opacity: 0.3 }));
-      doorGlow.position.set(0, 0.42, 0.8);
-      g.add(doorGlow);
-      lamp = new T.Mesh(sphereGeo(0.06), lampMat);
-      lamp.position.set(0.75, 0.12, 0.75);
-      g.add(lamp);
-      halo = lamp;
-      dropShadow(g, 2.6, 0.028);
-      return { group: g, lampMat: lampMat, halo: halo, doorGlow: doorGlow, roof: tent };
+    var wallMats = buildSpecWalls(g, spec, wall, {});
+
+    // 지붕 — 박공(두 장 + 삼각 박공벽)
+    var roofG = new T.Group();
+    roofG.position.set(spec.cx, 0, spec.cz);
+    roofG.rotation.y = a;
+    g.add(roofG);
+    var roofH = 1.45 + Math.min(tier, 10) * 0.06;
+    var rw = w + 0.9, rd = d + 0.9;
+    var slant = Math.atan2(roofH, rd / 2);
+    var roofMat = mat(roofCol, { rough: 0.62, side: T.DoubleSide });
+    [-1, 1].forEach(function (s) {
+      var panel = new T.Mesh(new T.BoxGeometry(rw, 0.16, Math.hypot(rd / 2, roofH)), roofMat);
+      panel.position.set(0, 0.24 + H + roofH / 2, s * rd / 4);
+      panel.rotation.x = s * slant;
+      panel.castShadow = true;
+      panel.receiveShadow = true;
+      roofG.add(panel);
+    });
+    var shape = new T.Shape();
+    shape.moveTo(-rw / 2, 0);
+    shape.lineTo(rw / 2, 0);
+    shape.lineTo(0, roofH);
+    shape.lineTo(-rw / 2, 0);
+    var gableGeo = new T.ShapeGeometry(shape);
+    [-1, 1].forEach(function (s) {
+      var end = new T.Mesh(gableGeo, mat(wall.clone().multiplyScalar(0.99), { rough: 0.9, side: T.DoubleSide }));
+      end.position.set(0, 0.24 + H, s * (rd / 2 - 0.04));
+      if (s < 0) end.rotation.y = Math.PI;
+      roofG.add(end);
+    });
+    wallMats.push(roofMat);
+
+    // 용마루 장식
+    box(roofG, rw * 0.98, 0.1, 0.16, null, 0, 0.24 + H + roofH, 0, { material: mat(roofCol.clone().multiplyScalar(0.8), { rough: 0.7 }) });
+
+    // 2층 (5단계부터)
+    var topY = 0.24 + H;
+    if (tier >= 5) {
+      var fh = 1.7;
+      rbox(g, w - 0.15, fh, d - 0.15, 0.08, null, spec.cx, topY + fh / 2, spec.cz,
+        { material: mat(wall.clone().lerp(new T.Color(0xffffff), 0.10), { rough: 0.88 }) });
+      roofG.position.y = fh;
+      topY += fh;
+      for (var wf = -1; wf <= 1; wf++) {
+        var uw = box(g, 0.8, 0.7, 0.06, null, spec.cx + Math.cos(a) * wf * 1.9, topY - 0.85,
+          spec.cz - Math.sin(a) * wf * 1.9 + 0, { material: mat(0xffe2a8, { rough: 0.4 }) });
+        uw.rotation.y = a;
+      }
+    } else {
+      roofG.position.y = 0;
     }
 
-    // 몸체 + 모서리 기둥
-    rbox(g, bodyW, bodyH, bodyD, 0.09, null, 0, bodyY, 0, { material: mat(wall, { rough: 0.86 }) });
-    [[-1, -1], [1, -1], [-1, 1], [1, 1]].forEach(function (c) {
-      box(g, 0.09, bodyH, 0.09, null, c[0] * (bodyW / 2 - 0.05), bodyY, c[1] * (bodyD / 2 - 0.05),
-        { material: mat(new T.Color(0xfffdf6), { rough: 0.8 }) });
-    });
-
-    // 위층(2층부터, 10단계는 3층)
-    var upY = topY;
-    for (var fl = 1; fl < floors; fl++) {
-      var shrink = 0.16 * fl;
-      rbox(g, bodyW - shrink, bodyH * 0.86, bodyD - shrink * 0.8, 0.07, null, 0, upY + bodyH * 0.43, 0,
-        { material: mat(wall.clone().lerp(new T.Color(0xffffff), 0.16), { rough: 0.88 }) });
-      [-0.3, 0.3].forEach(function (sx) {
-        var upWin = new T.Mesh(new T.PlaneGeometry(0.22, 0.2), new T.MeshBasicMaterial({ color: 0xffe2a8 }));
-        upWin.position.set(sx, upY + bodyH * 0.5, (bodyD - shrink * 0.8) / 2 - 0.03);
-        g.add(upWin);
+    // 6단계 테라스 · 7단계 울타리 · 8단계 날개 · 9단계 기둥 · 10단계 유리 탑
+    var fx = -Math.sin(a), fz = -Math.cos(a);
+    var rx = Math.cos(a), rz = -Math.sin(a);
+    var doorX = spec.doorMid[0], doorZ = spec.doorMid[1];
+    if (tier >= 6) {
+      var tg = new T.Group();
+      tg.position.set(doorX + fx * 1.1, 0, doorZ + fz * 1.1);
+      tg.rotation.y = a;
+      g.add(tg);
+      rbox(tg, 3.2, 0.1, 1.6, 0.03, 0xc9a77a, 0, 0.28, 0, { rough: 0.9 });
+      for (var tr = -1; tr <= 1; tr++) {
+        box(tg, 0.05, 0.26, 0.05, 0xfff8ec, tr * 1.3, 0.46, 0.72, { rough: 0.9 });
+      }
+      box(tg, 2.8, 0.05, 0.05, 0xfff8ec, 0, 0.58, 0.72, { rough: 0.9 });
+      cyl(tg, 0.04, 0.04, 1.5, 0x8a7358, -1.2, 1.0, -0.1, { seg: 6 });
+      var um = new T.Mesh(new T.ConeGeometry(0.8, 0.3, 8), mat(owner.clone().multiplyScalar(0.85), { rough: 0.7 }));
+      um.position.set(-1.2, 1.75, -0.1);
+      tg.add(um);
+    }
+    if (tier >= 7) {
+      var fenceMat = mat(0xf8efdb, { rough: 0.9 });
+      for (var fk = -6; fk <= 6; fk++) {
+        box(g, 0.06, 0.42, 0.06, null, doorX + fx * 3.4 + rx * fk * 0.62, 0.45, doorZ + fz * 3.4 + rz * fk * 0.62, { material: fenceMat });
+      }
+      box(g, w + 0.6, 0.05, 0.05, null, doorX + fx * 3.4, 0.62, doorZ + fz * 3.4, { material: fenceMat }).rotation.y = a;
+    }
+    if (tier >= 8) {
+      [-1, 1].forEach(function (s) {
+        rbox(g, 1.6, H * 0.95, d - 0.6, 0.06, null, spec.cx + rx * s * (spec.halfW + 0.85), 0.24 + H * 0.48,
+          spec.cz + rz * s * (spec.halfW + 0.85), { material: mat(wall.clone().multiplyScalar(0.97), { rough: 0.88 }) });
       });
-      box(g, 0.6, 0.03, 0.04, null, 0, upY + 0.06, (bodyD - shrink * 0.8) / 2 + 0.02, { material: trim });
-      upY += bodyH * 0.86;
+    }
+    if (tier >= 9) {
+      for (var ck = -2; ck <= 2; ck++) {
+        cyl(g, 0.09, 0.1, 1.1, 0xfdf6e6, doorX + fx * 1.9 + rx * ck * 0.8, 0.75, doorZ + fz * 1.9 + rz * ck * 0.8, { seg: 10 });
+      }
+      box(g, w + 0.3, 0.08, d + 0.3, null, spec.cx, 0.24 + H + 0.04, spec.cz, { material: mat(0xffe9a8, { metal: 0.6, rough: 0.34 }) });
+    }
+    if (tier >= 10) {
+      var tower = new T.Group();
+      tower.position.set(spec.cx - fx * 1.4, topY, spec.cz - fz * 1.4);
+      g.add(tower);
+      rbox(tower, 2.6, 2.4, 2.6, 0.08, null, 0, 2.4, 0,
+        { material: mat(new T.Color(0xbcd9ee), { rough: 0.16, metal: 0.6, transparent: true, opacity: 0.9 }) });
+      for (var tb = 0; tb < 4; tb++) {
+        box(tower, 2.7, 0.08, 2.7, null, 0, 0.6 + tb * 0.62, 0, { material: new T.MeshBasicMaterial({ color: 0x8fe0ff }) });
+      }
+      var beacon = new T.Mesh(sphereGeo(0.1), new T.MeshBasicMaterial({ color: 0xff7a7a }));
+      beacon.position.set(0, 4.9, 0);
+      tower.add(beacon);
+      g.userData.beacon = beacon;
     }
 
-    var roofBase = floors > 1 ? upY : topY;
-    var roofR = (bodyW + (floors > 1 ? 0.12 : 0)) * 0.82;
-    var roofH = two ? 0.62 : 0.5;
-    var roof = new T.Mesh(new T.ConeGeometry(roofR, roofH, 4), mat(roofCol, { rough: 0.6, metal: 0.08 }));
-    roof.rotation.y = Math.PI / 4;
-    roof.position.y = roofBase + roofH / 2 + 0.02;
-    roof.castShadow = true;
-    roof.receiveShadow = true;
-    g.add(roof);
-    box(g, bodyW + 0.2, 0.08, bodyD + 0.2, null, 0, roofBase + 0.01, 0,
-      { material: mat(owner.clone().multiplyScalar(0.8), { rough: 0.68 }) });
-    sph(g, 0.075, null, 0, roofBase + roofH + 0.06, 0,
-      { material: mat(new T.Color(0xfff0c8), { rough: 0.4, metal: 0.3 }) });
+    // 가구 — 평면도 그대로
+    (spec.solids || []).forEach(function (f) { furniturePiece(g, f); });
 
-    // 출입구 (아치 + 문 + 불빛)
-    rbox(g, 0.5, 0.6, 0.07, 0.06, null, 0, 0.42, bodyD / 2 + 0.01, { material: mat(doorCol, { rough: 0.55 }) });
-    var arch = new T.Mesh(new T.CircleGeometry(0.25, 18, 0, Math.PI), mat(doorCol, { rough: 0.55 }));
-    arch.position.set(0, 0.72, bodyD / 2 + 0.02);
-    g.add(arch);
-    doorGlow = new T.Mesh(new T.PlaneGeometry(0.32, 0.34),
-      new T.MeshBasicMaterial({ color: 0xffe6b4, transparent: true, opacity: 0.35 }));
-    doorGlow.position.set(0, 0.52, bodyD / 2 + 0.05);
-    g.add(doorGlow);
-    sph(g, 0.022, null, 0.14, 0.45, bodyD / 2 + 0.06,
-      { material: mat(0xffe9b8, { metal: 0.6, rough: 0.4 }) });
-
-    // 1층 창문 2개 (따뜻한 불빛)
-    var winY = 0.14 + bodyH * 0.64;
-    [-0.44, 0.44].forEach(function (sx) {
-      rbox(g, 0.3, 0.26, 0.05, 0.03, null, sx, winY, bodyD / 2 - 0.02,
-        { material: mat(0x4a4256, { rough: 0.4, metal: 0.3 }) });
-      var win = new T.Mesh(new T.PlaneGeometry(0.22, 0.18), new T.MeshBasicMaterial({ color: 0xffe2a8 }));
-      win.position.set(sx, winY, bodyD / 2 + 0.01);
-      g.add(win);
+    // 현관 램프 + 불빛
+    var lampMat = new T.MeshStandardMaterial({
+      color: 0xfff4d5, emissive: colorHex, emissiveIntensity: 0.7, roughness: 0.35
     });
-
-    // 문 위 램프 — 집에 들어가 쉬면 은은하게 켜진다.
-    box(g, 0.05, 0.05, 0.17, null, 0, topY - 0.12, bodyD / 2 + 0.06, { material: trim });
-    lamp = new T.Mesh(sphereGeo(0.065), lampMat);
-    lamp.position.set(0, topY - 0.16, bodyD / 2 + 0.16);
+    var lamp = new T.Mesh(sphereGeo(0.085), lampMat);
+    lamp.position.set(doorX + fx * 0.35 + rx * (spec.door / 2 + 0.3), 0.24 + 2.5, doorZ + fz * 0.35 + rz * (spec.door / 2 + 0.3));
     g.add(lamp);
-    halo = new T.Mesh(sphereGeo(0.2), new T.MeshBasicMaterial({
+    var halo = new T.Mesh(sphereGeo(0.3), new T.MeshBasicMaterial({
       color: colorHex, transparent: true, opacity: 0, depthWrite: false, blending: T.AdditiveBlending
     }));
     halo.position.copy(lamp.position);
     g.add(halo);
+    var doorGlow = new T.Mesh(new T.PlaneGeometry(spec.door * 0.8, 1.9),
+      new T.MeshBasicMaterial({ color: 0xffe6b4, transparent: true, opacity: 0.3, side: T.DoubleSide }));
+    doorGlow.position.set(doorX + fx * 0.02, 0.24 + 1.1, doorZ + fz * 0.02);
+    doorGlow.rotation.y = a + Math.PI;
+    g.add(doorGlow);
 
-    // 화분 + 덤불
-    [[-bodyW / 2 - 0.12, bodyD / 2 + 0.28], [bodyW / 2 + 0.14, bodyD / 2 + 0.3]].forEach(function (p) {
-      var pot = new T.Mesh(cylGeo(0.11, 0.085, 0.14, 10), mat(0xd9b28a, { rough: 0.85 }));
-      pot.position.set(p[0], 0.21, p[1]);
-      pot.castShadow = true;
-      g.add(pot);
-      var bush = new T.Mesh(new T.IcosahedronGeometry(0.15, 0), mat(0x6fb85f, { flat: true }));
-      bush.position.set(p[0], 0.34, p[1]);
-      bush.castShadow = true;
-      g.add(bush);
-    });
+    // 손가락 판정 — 건물 전체
+    var hit = new T.Mesh(boxGeo(w, H + 1, d), new T.MeshBasicMaterial({ visible: false }));
+    hit.position.set(spec.cx, 0.24 + (H + 1) / 2, spec.cz);
+    hit.userData.houseOwner = i;
+    g.add(hit);
 
-    // 6단계 — 테라스(앞 데크 + 난간 + 파라솔)
-    if (tier >= 6) {
-      var deck = new T.Group();
-      deck.position.set(0, 0, bodyD / 2 + 0.55);
-      g.add(deck);
-      rbox(deck, bodyW + 0.5, 0.08, 1.1, 0.03, 0xc9a77a, 0, 0.05, 0, { rough: 0.9 });
-      for (var k = -2; k <= 2; k++) {
-        box(deck, 0.04, 0.2, 0.04, null, k * (bodyW / 4), 0.18, 0.5, { material: mat(0xfff8ec, { rough: 0.9 }) });
-      }
-      box(deck, bodyW + 0.5, 0.04, 0.04, null, 0, 0.28, 0.5, { material: mat(0xfff8ec, { rough: 0.9 }) });
-      cyl(deck, 0.03, 0.03, 1.4, 0x8a7358, -bodyW / 2, 0.75, 0.1, { seg: 6 });
-      var um = new T.Mesh(new T.ConeGeometry(0.55, 0.26, 8), mat(owner.clone().multiplyScalar(0.85), { rough: 0.7 }));
-      um.position.set(-bodyW / 2, 1.45, 0.1);
-      deck.add(um);
-    }
-
-    // 7단계 — 정원 울타리 · 가로등 · 지붕 전구
-    if (tier >= 7) {
-      var fenceMat = mat(0xf8efdb, { rough: 0.9 });
-      for (var fk = -4; fk <= 4; fk++) {
-        box(g, 0.05, 0.24, 0.05, null, fk * 0.28, 0.12, bodyD / 2 + 1.2, { material: fenceMat });
-      }
-      box(g, 2.3, 0.035, 0.04, null, 0, 0.2, bodyD / 2 + 1.2, { material: fenceMat });
-      [-1, 1].forEach(function (sx) {
-        cyl(g, 0.028, 0.04, 0.62, 0x6b5a49, sx * 0.92, 0.31, bodyD / 2 + 0.62, { seg: 8 });
-        var bulb = new T.Mesh(sphereGeo(0.062), new T.MeshStandardMaterial({
-          color: 0xfff6dc, emissive: 0xffd58a, emissiveIntensity: 1.8, roughness: 0.4
-        }));
-        bulb.position.set(sx * 0.92, 0.66, bodyD / 2 + 0.62);
-        g.add(bulb);
-      });
-    }
-
-    // 8단계 — 복층 빌라: 양옆 날개
-    if (tier >= 8) {
-      [-1, 1].forEach(function (sx) {
-        rbox(g, 0.7, bodyH * 0.95, bodyD * 0.9, 0.06, null, sx * (bodyW / 2 + 0.33), 0.14 + bodyH * 0.48, 0,
-          { material: mat(wall.clone().multiplyScalar(0.99), { rough: 0.86 }) });
-        var wingRoof = new T.Mesh(new T.ConeGeometry(0.55, 0.34, 4), mat(roofCol, { rough: 0.6 }));
-        wingRoof.rotation.y = Math.PI / 4;
-        wingRoof.position.set(sx * (bodyW / 2 + 0.33), 0.14 + bodyH * 1.4, 0);
-        wingRoof.castShadow = true;
-        g.add(wingRoof);
-      });
-    }
-
-    // 9단계 — 저택: 현관 기둥 · 금색 띠
-    if (tier >= 9) {
-      [-0.42, -0.14, 0.14, 0.42].forEach(function (sx) {
-        cyl(g, 0.055, 0.062, 0.95, 0xfdf6e6, sx, 0.6, bodyD / 2 + 0.4, { seg: 10 });
-      });
-      box(g, 1.2, 0.06, 0.8, null, 0, 1.1, bodyD / 2 + 0.4,
-        { material: mat(0xffe9a8, { metal: 0.65, rough: 0.32 }) });
-      box(g, bodyW + 0.24, 0.05, bodyD + 0.24, null, 0, topY + 0.02, 0,
-        { material: mat(0xffe9a8, { metal: 0.6, rough: 0.35 }) });
-    }
-
-    // 10단계 — 스마트 타워: 유리 탑 + 안테나 + 발광 띠
-    if (tier >= 10) {
-      var tower = new T.Group();
-      tower.position.set(0, 0, -bodyD * 0.22);
-      g.add(tower);
-      rbox(tower, 1.0, 2.6, 1.0, 0.08, null, 0, roofBase + 1.3, 0,
-        { material: mat(new T.Color(0xbcd9ee), { rough: 0.18, metal: 0.6, transparent: true, opacity: 0.92 }) });
-      for (var tw = 0; tw < 4; tw++) {
-        var band = new T.Mesh(new T.BoxGeometry(1.06, 0.07, 1.06), new T.MeshBasicMaterial({ color: 0x8fe0ff }));
-        band.position.set(0, roofBase + 0.4 + tw * 0.62, 0);
-        tower.add(band);
-      }
-      cyl(tower, 0.03, 0.03, 1.0, 0xd8dde8, 0, roofBase + 3.1, 0, { seg: 6 });
-      var beacon = new T.Mesh(sphereGeo(0.09), new T.MeshBasicMaterial({ color: 0xff7a7a }));
-      beacon.position.set(0, roofBase + 3.65, 0);
-      tower.add(beacon);
-      g.userData.beacon = beacon;
-      // 옥상 정원
-      for (var rf = 0; rf < 4; rf++) {
-        sph(g, 0.13, 0x74bd5c, -0.8 + rf * 0.53, roofBase + 0.16, bodyD * 0.28, { rough: 0.9 });
-      }
-    }
-
-    dropShadow(g, 3.0 + tier * 0.14, 0.028);
-    return { group: g, lampMat: lampMat, halo: halo, doorGlow: doorGlow, roof: roof };
+    dropShadow(g, w + 4.0, 0.02);
+    return { group: g, lampMat: lampMat, halo: halo, doorGlow: doorGlow, roof: roofG, wallMats: wallMats, spec: spec };
   }
 
   /** 집 한 채 — 단계가 바뀌면 그 자리에서 다시 짓는다. */
@@ -1527,6 +1585,8 @@
       slot.lampMat = built.lampMat;
       slot.halo = built.halo;
       slot.doorGlow = built.doorGlow;
+      slot.wallMats = built.wallMats;
+      slot.spec = built.spec;
       slot.tier = tier;
     };
     slot.setTier(1);
@@ -1901,279 +1961,200 @@
     (walls || []).forEach(function (w) {
       var m = rbox(parent, w[3] * 2, h, w[4] * 2, 0.02, color, w[0], h / 2 + 0.06, w[1],
         { rough: 0.78, metal: (o && o.metal) || 0.15 });
-      m.rotation.y = w[2] + Math.PI;
+      m.rotation.y = w[2];
     });
   }
 
-  function buildFactory(spec) {
+  /** 공장(14×10) — 정문 3.2m·큰 창 4·U자 순환 통로(2.8m)·기계 A/B·창고·포장대. */
+  function buildFactory(spec, b) {
     var g = new T.Group();
     scene.add(g);
-    var h = 3.6;
-    var steel = 0x9db4d6;
-    // 콘크리트 바닥 + 외벽 + 지붕
-    box(g, spec.halfW * 2 + 0.6, 0.16, spec.halfD * 2 + 0.6, 0xbfc6cf, spec.cx, 0.08, spec.cz, { rough: 0.95 });
-    buildShell(g, spec.walls, h, steel, { metal: 0.3 });
-    box(g, spec.halfW * 2 + 1.2, 0.3, spec.halfD * 2 + 1.2, 0x6f86a8, spec.cx, h + 0.16, spec.cz, { rough: 0.7 });
-    // 지붕 채광창 세 줄
+    var h = spec.height;
+    var steel = 0x8195b8;
+    box(g, spec.halfW * 2 + 0.8, 0.2, spec.halfD * 2 + 0.8, 0xbfc6cf, spec.cx, 0.1, spec.cz, { rough: 0.95 });
+    box(g, spec.halfW * 2 - 0.2, 0.05, spec.halfD * 2 - 0.2, 0xc9d2da, spec.cx, 0.21, spec.cz, { rough: 0.9 });
+    var wallMats = buildSpecWalls(g, b, steel, {});
+    // 지붕 + 채광창 + 톱니
+    var roofMat = mat(0x7f93b4, { rough: 0.6, metal: 0.3, side: T.DoubleSide });
+    var roof = box(g, spec.halfW * 2 + 1.4, 0.3, spec.halfD * 2 + 1.4, null, spec.cx, h + 0.35, spec.cz, { material: roofMat });
     for (var sk = 0; sk < 3; sk++) {
-      var pane = new T.Mesh(new T.PlaneGeometry(spec.halfW * 1.7, 0.7),
-        new T.MeshBasicMaterial({ color: 0xe9f6ff, transparent: true, opacity: 0.85 }));
+      var pane = new T.Mesh(new T.PlaneGeometry(spec.halfW * 1.7, 0.8),
+        new T.MeshBasicMaterial({ color: 0xe9f6ff, transparent: true, opacity: 0.85, side: T.DoubleSide }));
       pane.rotation.x = -Math.PI / 2;
-      pane.position.set(spec.cx, h + 0.33, spec.cz - 2.4 + sk * 2.4);
+      pane.position.set(spec.cx, h + 0.52, spec.cz - 3.0 + sk * 3.0);
       g.add(pane);
     }
-    // 지붕 톱니(채광) 세 개 — 공장다운 실루엣
     for (var sw = 0; sw < 3; sw++) {
-      var tooth = new T.Mesh(new T.BoxGeometry(spec.halfW * 1.8, 0.55, 1.15), mat(0xb9cbe6, { rough: 0.55, metal: 0.25 }));
-      tooth.position.set(spec.cx, h + 0.55, spec.cz - 2.8 + sw * 2.6);
-      tooth.rotation.x = -0.34;
+      var tooth = new T.Mesh(new T.BoxGeometry(spec.halfW * 1.8, 0.6, 1.2), mat(0xb9cbe6, { rough: 0.55, metal: 0.25 }));
+      tooth.position.set(spec.cx, h + 0.8, spec.cz - 3.2 + sw * 3.2);
+      tooth.rotation.x = -0.32;
       tooth.castShadow = true;
       g.add(tooth);
     }
     // 굴뚝 + 연기
-    cyl(g, 0.42, 0.5, 2.2, 0x8a97a8, spec.cx + spec.halfW - 1.2, h + 1.2, spec.cz - spec.halfD + 1.2, { seg: 14, metal: 0.4 });
-    cyl(g, 0.52, 0.52, 0.2, 0x6f7c8c, spec.cx + spec.halfW - 1.2, h + 2.3, spec.cz - spec.halfD + 1.2, { seg: 14 });
+    var chimX = spec.cx + spec.halfW - 1.6, chimZ = spec.cz - spec.halfD + 1.6;
+    cyl(g, 0.55, 0.65, 2.6, 0x8a97a8, chimX, h + 1.4, chimZ, { seg: 14, metal: 0.4 });
     for (var sm = 0; sm < 3; sm++) {
-      var puff = new T.Mesh(sphereGeo(0.4 + sm * 0.12), new T.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.42 - sm * 0.1 }));
-      puff.position.set(spec.cx + spec.halfW - 1.2 + sm * 0.35, h + 2.7 + sm * 0.55, spec.cz - spec.halfD + 1.2);
+      var puff = new T.Mesh(sphereGeo(0.5 + sm * 0.16), new T.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.36 - sm * 0.09 }));
+      puff.position.set(chimX + sm * 0.4, h + 3.0 + sm * 0.7, chimZ);
       g.add(puff);
     }
-    // 정면 간판 (크게)
-    var sign = new T.Mesh(new T.PlaneGeometry(spec.halfW * 1.5, 1.5), new T.MeshBasicMaterial({
+    // 간판 (정면 = 남쪽)
+    var sign = new T.Mesh(new T.PlaneGeometry(7.0, 1.3), new T.MeshBasicMaterial({
       map: textTexture('협동조합 공장', { w: 768, h: 160, size: 96, bg: 'rgba(30,52,88,0.96)', color: '#ffe9a8' }),
-      transparent: true
+      transparent: true, side: T.DoubleSide
     }));
-    sign.position.set(spec.cx, h + 1.35, spec.cz + spec.halfD + 0.08);
+    sign.position.set(spec.cx, h + 1.6, spec.cz + spec.halfD + 0.12);
     g.add(sign);
-    // 하역장(문 앞 파렛트)
-    for (var pk = 0; pk < 3; pk++) {
-      box(g, 0.9, 0.16, 0.9, 0xc9a26a, spec.cx + 2.8 + pk * 0.2, 0.1, spec.cz + spec.halfD + 1.6 + pk * 0.9, { rough: 0.9 });
-    }
-    // 문틀 + 열린 문
-    var dx = spec.door[0];
-    var dz = spec.door[1];
-    [-(spec.halfW * 0.3), spec.halfW * 0.3].forEach(function (off) {
-      // 문기둥은 문 폭 밖에
-    });
-    box(g, 0.18, 2.5, 0.22, 0xffe9a8, dx - 2.0, 1.25, dz + 0.02, { metal: 0.5, rough: 0.4 });
-    box(g, 0.18, 2.5, 0.22, 0xffe9a8, dx + 2.0, 1.25, dz + 0.02, { metal: 0.5, rough: 0.4 });
-    box(g, 4.2, 0.2, 0.22, 0xffe9a8, dx, 2.55, dz + 0.02, { metal: 0.5, rough: 0.4 });
-
-    // ---- 내부 생산 라인
-    var conv = new T.Group();
-    g.add(conv);
-    var convZ = spec.cz + 2.1;
-    box(conv, 9.0, 0.34, 0.9, 0x3c4658, spec.cx, 0.42, convZ, { metal: 0.5, rough: 0.5 });
-    box(conv, 9.0, 0.08, 0.92, 0x2a3140, spec.cx, 0.62, convZ, { metal: 0.4 });
-    for (var r = 0; r < 9; r++) {
-      cyl(conv, 0.09, 0.09, 0.95, 0xd8dde8, spec.cx - 4 + r, 0.66, convZ, { rz: Math.PI / 2, metal: 0.6, seg: 10 });
-    }
-    var crates = [];
-    for (var c = 0; c < 6; c++) {
-      var cr = box(conv, 0.42, 0.32, 0.42, [0xe0a86a, 0x9fd0a0, 0xe6c07a][c % 3], spec.cx - 3.6 + c * 1.35, 0.86, convZ, { rough: 0.85 });
-      cr.userData.phase = c * 0.9;
-      crates.push(cr);
-    }
-    // 기계 두 대
-    [[spec.cx + 1.1, spec.cz - 2.0, 0x7f8fb0], [spec.cx + 3.4, spec.cz - 1.4, 0x6f86a8]].forEach(function (m) {
-      rbox(g, 1.5, 1.7, 1.2, 0.08, m[2], m[0], 0.9, m[1], { metal: 0.45, rough: 0.5 });
-      box(g, 1.1, 0.5, 0.06, 0x2a3140, m[0], 1.25, m[1] + 0.62, { metal: 0.3 });
-      box(g, 0.9, 0.12, 0.7, 0xe6c07a, m[0], 1.8, m[1], { metal: 0.3 });
-      var lamp = new T.Mesh(sphereGeo(0.07), new T.MeshBasicMaterial({ color: 0x7ee08a }));
-      lamp.position.set(m[0] + 0.55, 1.55, m[1] + 0.62);
-      g.add(lamp);
-    });
-    // 창고 선반 + 상자
-    box(g, 4.2, 0.2, 0.9, 0x8a6a4a, spec.cx - 2.2, 0.2, spec.cz - 4.2, { rough: 0.9 });
-    for (var sh = 0; sh < 3; sh++) {
-      box(g, 4.2, 0.12, 0.9, 0x8a6a4a, spec.cx - 2.2, 0.9 + sh * 0.7, spec.cz - 4.2, { rough: 0.9 });
-      for (var bx = 0; bx < 5; bx++) {
-        box(g, 0.5, 0.5, 0.6, [0xd8b07a, 0xc9a26a, 0xe0bd8a][bx % 3], spec.cx - 3.9 + bx * 0.85, 1.2 + sh * 0.7, spec.cz - 4.2, { rough: 0.9 });
-      }
-    }
-    // 포장대
-    rbox(g, 2.0, 0.7, 1.0, 0.05, 0xb98a5a, spec.cx, 0.42, spec.cz - 2.6, { rough: 0.8 });
-    box(g, 1.6, 0.06, 0.8, 0xfff3dc, spec.cx, 0.78, spec.cz - 2.6, { rough: 0.7 });
-    // 전구 두 줄
-    for (var l = 0; l < 4; l++) {
-      var bulb = new T.Mesh(sphereGeo(0.08), new T.MeshBasicMaterial({ color: 0xfff0c0 }));
-      bulb.position.set(spec.cx - 4 + l * 2.6, 3.15, spec.cz);
-      g.add(bulb);
-    }
-    // 천장(안쪽 마감) + 밝은 작업등
+    // 설비는 평면도 그대로
+    (b.solids || []).forEach(function (f) { furniturePiece(g, f); });
+    // 천장 마감 + 작업등
     var ceil1 = new T.Mesh(new T.PlaneGeometry(spec.halfW * 2 - 0.3, spec.halfD * 2 - 0.3),
-      new T.MeshBasicMaterial({ color: 0xdfe8f4 }));
+      new T.MeshBasicMaterial({ color: 0xdfe8f4, side: T.DoubleSide }));
     ceil1.rotation.x = Math.PI / 2;
-    ceil1.position.set(spec.cx, h - 0.06, spec.cz);
+    ceil1.position.set(spec.cx, h - 0.05, spec.cz);
     g.add(ceil1);
-    [-2.6, 2.6].forEach(function (off) {
-      var work = new T.PointLight(0xfff0cc, 0.85, 11);
-      work.position.set(spec.cx + off, 2.8, spec.cz);
+    [-3.2, 0, 3.2].forEach(function (off) {
+      var work = new T.PointLight(0xfff0cc, 0.34, 13);
+      work.position.set(spec.cx + off, h - 0.6, spec.cz);
       g.add(work);
     });
-    // 작업 자리 표시 — 노란 바닥 링
+    // 작업 자리 표시
     (spec.spots || []).forEach(function (sp) {
-      var ring = new T.Mesh(new T.RingGeometry(0.28, 0.36, 20),
-        new T.MeshBasicMaterial({ color: 0xffd166, transparent: true, opacity: 0.75, side: T.DoubleSide }));
+      var ring = new T.Mesh(new T.RingGeometry(0.3, 0.4, 20),
+        new T.MeshBasicMaterial({ color: 0xffd166, transparent: true, opacity: 0.7, side: T.DoubleSide }));
       ring.rotation.x = -Math.PI / 2;
-      ring.position.set(sp.pos[0], 0.05, sp.pos[1]);
+      ring.position.set(sp.pos[0], 0.26, sp.pos[1]);
       g.add(ring);
     });
-    // 손가락으로 눌러 들어가기
     var hit = new T.Mesh(boxGeo(spec.halfW * 2, h, spec.halfD * 2), new T.MeshBasicMaterial({ visible: false }));
     hit.position.set(spec.cx, h / 2, spec.cz);
     hit.userData.building = 'factory';
     g.add(hit);
-    return { group: g, crates: crates, convZ: convZ };
+    return { group: g, crates: [], wallMats: wallMats, roofMat: roofMat };
   }
 
-  function buildBank(spec) {
+  /** 마을 은행(11×9) — 정문 3.0m·큰 유리창·로비·창구 3칸·금고실. */
+  function buildBank(spec, b) {
     var g = new T.Group();
     scene.add(g);
-    var h = 3.2;
+    var h = spec.height;
     var stone = 0xd8e4d2;
-    box(g, spec.halfW * 2 + 0.6, 0.16, spec.halfD * 2 + 0.6, 0xe7e0c8, spec.cx, 0.08, spec.cz, { rough: 0.9 });
-    buildShell(g, spec.walls, h, stone, { metal: 0.08 });
-    box(g, spec.halfW * 2 + 1.1, 0.26, spec.halfD * 2 + 1.1, 0x5f8f74, spec.cx, h + 0.14, spec.cz, { rough: 0.7 });
-    var bkRoof = new T.Mesh(new T.ConeGeometry(spec.halfW * 1.45, 1.15, 4), mat(0x4f7f66, { rough: 0.65 }));
-    bkRoof.rotation.y = Math.PI / 4;
-    bkRoof.position.set(spec.cx, h + 0.82, spec.cz);
-    bkRoof.castShadow = true;
-    g.add(bkRoof);
+    box(g, spec.halfW * 2 + 0.8, 0.2, spec.halfD * 2 + 0.8, 0xe7e0c8, spec.cx, 0.1, spec.cz, { rough: 0.9 });
+    box(g, spec.halfW * 2 - 0.2, 0.05, spec.halfD * 2 - 0.2, 0xf1ece0, spec.cx, 0.21, spec.cz, { rough: 0.92 });
+    var wallMats = buildSpecWalls(g, b, stone, {});
+    var roofMat = mat(0x5f8f74, { rough: 0.7, side: T.DoubleSide });
+    box(g, spec.halfW * 2 + 1.2, 0.26, spec.halfD * 2 + 1.2, null, spec.cx, h + 0.2, spec.cz, { material: roofMat });
     // 지붕 위 동전 표식
-    cyl(g, 0.42, 0.42, 0.1, 0xffd166, spec.cx, h + 1.5, spec.cz, { metal: 0.75, rough: 0.3, seg: 20 });
-    // 기둥 네 개 + 간판
-    [-spec.halfW + 0.5, -1.2, 1.2, spec.halfW - 0.5].forEach(function (off) {
-      cyl(g, 0.16, 0.18, 2.4, 0xfdf6e6, spec.cx + off, 1.2, spec.door[1] - 0.15, { seg: 12 });
-    });
-    box(g, spec.halfW * 2, 0.28, 0.4, 0xfdf6e6, spec.cx, 2.5, spec.door[1] - 0.15, { rough: 0.8 });
-    var sign = new T.Mesh(new T.PlaneGeometry(5.4, 0.9), new T.MeshBasicMaterial({
-      map: textTexture('마을 은행', { w: 640, h: 120, size: 72, bg: 'rgba(40,80,58,0.94)', color: '#ffe9a8' }),
-      transparent: true
-    }));
-    sign.position.set(spec.cx, 2.92, spec.door[1] - 0.05);
-    g.add(sign);
-    // 뒤쪽(남향)에서도 보이게 같은 간판 하나 더
-    var sign2 = new T.Mesh(new T.PlaneGeometry(4.6, 0.8), new T.MeshBasicMaterial({
+    cyl(g, 0.5, 0.5, 0.12, 0xffd166, spec.cx, h + 0.42, spec.cz, { metal: 0.75, rough: 0.3, seg: 20 });
+    // 간판 두 개(앞·뒤)
+    var sign = new T.Mesh(new T.PlaneGeometry(5.6, 0.95), new T.MeshBasicMaterial({
       map: textTexture('마을 은행', { w: 640, h: 120, size: 72, bg: 'rgba(40,80,58,0.94)', color: '#ffe9a8' }),
       transparent: true, side: T.DoubleSide
     }));
-    sign2.position.set(spec.cx, 2.3, spec.cz + spec.halfD + 0.06);
+    sign.position.set(spec.cx, h + 0.75, spec.cz - spec.halfD - 0.14);
+    g.add(sign);
+    var sign2 = sign.clone();
+    sign2.position.set(spec.cx, h * 0.7, spec.cz + spec.halfD + 0.1);
     g.add(sign2);
-    // 내부 — 창구 3개 + 금고 + 대기 의자
-    var counterZ = spec.cz + 1.4;
-    rbox(g, spec.halfW * 1.45, 1.0, 0.7, 0.05, 0xb0895e, spec.cx - 0.9, 0.52, counterZ, { rough: 0.75 });
-    box(g, spec.halfW * 1.45 + 0.12, 0.08, 0.82, 0xfdf6e6, spec.cx - 0.9, 1.04, counterZ, { rough: 0.6 });
-    // 유리 칸막이 — 창구 세 칸
-    var glass = new T.Mesh(new T.PlaneGeometry(spec.halfW * 1.4, 0.95),
-      new T.MeshStandardMaterial({ color: 0xd6f0ff, transparent: true, opacity: 0.38, roughness: 0.15, metalness: 0.2, side: T.DoubleSide }));
-    glass.position.set(spec.cx - 0.9, 1.6, counterZ - 0.06);
-    g.add(glass);
-    for (var w = 0; w < 4; w++) {
-      box(g, 0.05, 1.0, 0.05, 0xd8dde8, spec.cx - 0.9 - spec.halfW * 0.7 + w * (spec.halfW * 1.4 / 3), 1.55, counterZ - 0.06, { metal: 0.5 });
+    // 설비(창구·금고실·의자·ATM·데스크)는 평면도 그대로
+    (b.solids || []).forEach(function (f) { furniturePiece(g, f); });
+    // 금고 원형 문 — 금고실 앞벽 가운데
+    var vaultDoor = new T.Group();
+    var vx = spec.cx, vz = spec.cz + 2.0;
+    vaultDoor.position.set(vx, 1.35, vz);
+    g.add(vaultDoor);
+    cyl(vaultDoor, 1.0, 1.0, 0.22, 0x8a97a8, 0, 0, 0, { rx: Math.PI / 2, metal: 0.75, seg: 26 });
+    cyl(vaultDoor, 0.22, 0.22, 0.1, 0xffe9a8, 0, 0, 0.14, { rx: Math.PI / 2, metal: 0.8, seg: 14 });
+    for (var s2 = -1; s2 <= 1; s2 += 2) {
+      box(vaultDoor, 0.1, 0.1, 0.1, 0xffd166, s2 * 0.62, 0, 0.12, { metal: 0.8 });
     }
     // 창구 번호
     for (var wn = 0; wn < 3; wn++) {
-      var num = new T.Mesh(new T.PlaneGeometry(0.5, 0.32), new T.MeshBasicMaterial({
+      var num = new T.Mesh(new T.PlaneGeometry(0.6, 0.36), new T.MeshBasicMaterial({
         map: textTexture((wn + 1) + '번 창구', { w: 256, h: 96, size: 46, bg: 'rgba(255,252,244,0.95)', color: '#2f5a44' }),
         transparent: true
       }));
-      num.position.set(spec.cx - 2.3 + wn * 1.6, 2.28, counterZ - 0.08);
+      num.position.set(spec.cx - 2.2 + wn * 2.2, 2.5, spec.cz - 1.1);
       g.add(num);
     }
-    // 금고 — 둥근 문
-    cyl(g, 1.05, 1.05, 0.25, 0x8a97a8, spec.cx, 1.5, spec.cz + spec.halfD - 0.25, { rx: Math.PI / 2, metal: 0.7, seg: 24 });
-    cyl(g, 0.2, 0.2, 0.1, 0xffe9a8, spec.cx, 1.5, spec.cz + spec.halfD - 0.4, { rx: Math.PI / 2, metal: 0.8 });
-    for (var s2 = -1; s2 <= 1; s2 += 2) {
-      box(g, 0.1, 0.1, 0.1, 0xffd166, spec.cx + s2 * 0.6, 1.5, spec.cz + spec.halfD - 0.42, { metal: 0.8 });
-    }
-    // 은행장 데스크 — 창구 오른쪽(손님이 들어오면 바로 보인다)
-    rbox(g, 1.5, 0.72, 0.9, 0.05, 0x8a6a4a, spec.cx + 3.3, 0.38, spec.cz + 2.4, { rough: 0.75 });
-    box(g, 1.34, 0.05, 0.8, 0x2f5a44, spec.cx + 3.3, 0.76, spec.cz + 2.4, { rough: 0.6 });
-    var namePlate = new T.Mesh(new T.PlaneGeometry(0.7, 0.2), new T.MeshBasicMaterial({
-      map: textTexture('은행장', { w: 256, h: 80, size: 48, bg: 'rgba(255,252,244,0.95)', color: '#2f5a44' }),
-      transparent: true
-    }));
-    namePlate.rotation.x = -0.5;
-    namePlate.position.set(spec.cx + 3.3, 0.82, spec.cz + 1.95);
-    g.add(namePlate);
-    // 대기 의자
-    for (var ch = 0; ch < 4; ch++) {
-      rbox(g, 0.5, 0.4, 0.5, 0.05, 0x7fae8f, spec.cx - 2.4 + (ch % 2) * 0.7, 0.22, spec.cz - 1.2 + Math.floor(ch / 2) * 0.8, { rough: 0.7 });
-    }
-    // 동전 더미
-    for (var co = 0; co < 3; co++) {
-      cyl(g, 0.18, 0.18, 0.1 + co * 0.04, 0xffd166, spec.cx + 0.5 + co * 0.25, 0.95, counterZ + 0.5, { metal: 0.8, seg: 14 });
-    }
     var ceil2 = new T.Mesh(new T.PlaneGeometry(spec.halfW * 2 - 0.3, spec.halfD * 2 - 0.3),
-      new T.MeshBasicMaterial({ color: 0xe8eef8 }));
+      new T.MeshBasicMaterial({ color: 0xe8eef8, side: T.DoubleSide }));
     ceil2.rotation.x = Math.PI / 2;
-    ceil2.position.set(spec.cx, h - 0.06, spec.cz);
+    ceil2.position.set(spec.cx, h - 0.05, spec.cz);
     g.add(ceil2);
-    var lamp2 = new T.PointLight(0xffe9c8, 0.8, 10);
-    lamp2.position.set(spec.cx, 2.75, spec.cz);
+    var lamp2 = new T.PointLight(0xffe9c8, 0.42, 12);
+    lamp2.position.set(spec.cx, h - 0.7, spec.cz);
     g.add(lamp2);
-    var lamp3 = new T.PointLight(0xfff4dc, 0.5, 8);
-    lamp3.position.set(spec.cx, 2.4, spec.cz + 1.4);
-    g.add(lamp3);
     var hit = new T.Mesh(boxGeo(spec.halfW * 2, h, spec.halfD * 2), new T.MeshBasicMaterial({ visible: false }));
     hit.position.set(spec.cx, h / 2, spec.cz);
     hit.userData.building = 'bank';
     g.add(hit);
-    return { group: g, counterZ: counterZ };
+    return { group: g, wallMats: wallMats, roofMat: roofMat };
   }
 
-  if (FC) factoryRig = buildFactory(FC);
-  if (BK) bankRig = buildBank(BK);
+  if (FC) factoryRig = buildFactory(FC, BLDS[FC.building || 0] || { walls: [], windows: [], solids: [] });
+  if (BK) bankRig = buildBank(BK, BLDS[BK.building || 1] || { walls: [], windows: [], solids: [] });
 
-  // 신규 주거 단지 — 심판·상인·은행장 + 새 이웃의 집
+  // 신규 주거 단지 — 심판·상인·은행장 + 새 이웃의 집 (4.6m × 4.0m, 문 2.0m, 실제 출입)
   (function buildDistrict() {
     if (!DS) return;
-    var colors = [0x6f86a8, 0xce9e5c, 0x74a08a, 0x96cee8, 0xf6bad2];
     DS.houses.forEach(function (hd, i) {
+      var b = BLDS[hd.building];
+      if (!b) return;
       var g = new T.Group();
-      g.position.set(hd.pos[0], 0, hd.pos[1]);
-      g.rotation.y = Math.PI; // 남쪽 단지 집은 북쪽(마을)을 본다
       g.userData.districtOwner = i;
       scene.add(g);
-      var c = new T.Color(colors[i % colors.length]);
+      var c = new T.Color([0x6f86a8, 0xce9e5c, 0x74a08a, 0x96cee8, 0xf6bad2][i % 5]);
       var wall = c.clone().lerp(new T.Color(0xfff8ec), 0.6);
-      rbox(g, 3.3, 0.12, 2.8, 0.04, 0xe9d8b8, 0, 0.06, 0, { rough: 0.9 });
-      rbox(g, 2.9, 1.7, 2.4, 0.07, null, 0, 0.9, 0, { material: mat(wall, { rough: 0.88 }) });
-      box(g, 3.2, 0.14, 2.7, null, 0, 1.82, 0, { material: mat(c.clone().multiplyScalar(0.9), { rough: 0.7 }) });
-      // 지붕 — 박공
-      var droof = new T.Mesh(new T.ConeGeometry(2.25, 0.9, 4), mat(c.clone().multiplyScalar(0.82), { rough: 0.62 }));
-      droof.rotation.y = Math.PI / 4;
-      droof.position.set(0, 2.2, 0);
-      droof.castShadow = true;
-      g.add(droof);
-      rbox(g, 0.55, 0.7, 0.06, 0.04, null, 0, 0.42, 1.23, { material: mat(c.clone().multiplyScalar(0.7), { rough: 0.6 }) });
-      var win = new T.Mesh(new T.PlaneGeometry(0.5, 0.36), new T.MeshBasicMaterial({ color: 0xffe2a8 }));
-      win.position.set(0.85, 1.0, 1.22);
-      g.add(win);
-      var win2 = win.clone();
-      win2.position.x = -0.85;
-      g.add(win2);
-      var plate = new T.Mesh(new T.PlaneGeometry(1.7, 0.34), new T.MeshBasicMaterial({
+      rbox(g, b.halfW * 2 + 0.8, 0.18, b.halfD * 2 + 0.8, 0.05, 0xe9d8b8, b.cx, 0.09, b.cz, { rough: 0.9 });
+      box(g, b.halfW * 2 - 0.15, 0.04, b.halfD * 2 - 0.15, 0xf4ebd8, b.cx, 0.2, b.cz, { rough: 0.95 });
+      buildSpecWalls(g, b, wall, {});
+      // 박공 지붕
+      var roofG = new T.Group();
+      roofG.position.set(b.cx, 0.24 + b.height, b.cz);
+      roofG.rotation.y = b.angle;
+      g.add(roofG);
+      var rw = b.halfW * 2 + 0.7, rd = b.halfD * 2 + 0.7, rh = 0.95;
+      var slant = Math.atan2(rh, rd / 2);
+      var roofMat = mat(c.clone().multiplyScalar(0.86), { rough: 0.68, side: T.DoubleSide });
+      [-1, 1].forEach(function (s) {
+        var panel = new T.Mesh(new T.BoxGeometry(rw, 0.12, Math.hypot(rd / 2, rh)), roofMat);
+        panel.position.set(0, rh / 2, s * rd / 4);
+        panel.rotation.x = s * slant;
+        panel.castShadow = true;
+        roofG.add(panel);
+      });
+      var shp = new T.Shape();
+      shp.moveTo(-rw / 2, 0); shp.lineTo(rw / 2, 0); shp.lineTo(0, rh); shp.lineTo(-rw / 2, 0);
+      var gable = new T.ShapeGeometry(shp);
+      [-1, 1].forEach(function (s) {
+        var end2 = new T.Mesh(gable, mat(wall, { rough: 0.9, side: T.DoubleSide }));
+        end2.position.set(0, 0, s * (rd / 2 - 0.03));
+        if (s < 0) end2.rotation.y = Math.PI;
+        roofG.add(end2);
+      });
+      (b.solids || []).forEach(function (f) { furniturePiece(g, f); });
+      var plate = new T.Mesh(new T.PlaneGeometry(2.0, 0.4), new T.MeshBasicMaterial({
         map: textTexture(hd.name, { w: 512, h: 100, size: 58, bg: 'rgba(255,252,244,0.94)', color: '#4a3a2a' }),
-        transparent: true
+        transparent: true, side: T.DoubleSide
       }));
-      plate.position.set(0, 1.62, 1.25);
+      plate.position.set(b.cx, 2.0, b.doorMid[1] - 0.06);
       g.add(plate);
-      var hit = new T.Mesh(boxGeo(3.3, 2.0, 2.8), new T.MeshBasicMaterial({ visible: false }));
-      hit.position.y = 1.0;
-      hit.userData.building = 'house';
-      hit.userData.houseOwner = i >= 3 ? -1 : -2; // 단지 집은 집 안 보기 대신 정보만
+      var hit = new T.Mesh(boxGeo(b.halfW * 2, b.height + 0.6, b.halfD * 2), new T.MeshBasicMaterial({ visible: false }));
+      hit.position.set(b.cx, (b.height + 0.6) / 2, b.cz);
+      hit.userData.building = 'district';
+      hit.userData.houseOwner = 10 + i;
       g.add(hit);
       districtHomes.push(g);
     });
     // 단지 가운데 작은 광장
-    var plaza = new T.Mesh(new T.CircleGeometry(2.2, 28), mat(0xd8c6a4, { rough: 0.95 }));
+    var plaza = new T.Mesh(new T.CircleGeometry(2.4, 28), mat(0xd8c6a4, { rough: 0.95 }));
     plaza.rotation.x = -Math.PI / 2;
-    plaza.position.set(11.8, 0.021, DS.z - 5.4);
+    plaza.position.set(11.8, 0.021, DS.z - 5.0);
     scene.add(plaza);
-    var tree = new T.Mesh(new T.IcosahedronGeometry(0.55, 0), mat(0x6fb85f, { flat: true }));
-    tree.position.set(11.8, 0.8, DS.z - 5.4);
+    var tree = new T.Mesh(new T.IcosahedronGeometry(0.6, 0), mat(0x6fb85f, { flat: true }));
+    tree.position.set(11.8, 0.85, DS.z - 5.0);
     tree.castShadow = true;
     scene.add(tree);
   })();
@@ -3380,37 +3361,136 @@
   var tour = null;       // 잠깐 다른 곳을 보여 주는 연출(집 완공 등)
   var pointers = {};
   var gesture = null;    // 두 손가락 제스처의 직전 상태
-  // ---- 로봇 뷰(1인칭) — 문 안으로 들어가 눈높이로 둘러본다.
-  var robotView = { on: false, kind: '', pos: new T.Vector3(), yaw: 0, pitch: 0 };
+  // ---- 로봇 뷰(1인칭) — 로봇 눈높이·건물 문 안. 벽은 뚫지 않고 문으로만 드나든다.
+  var robotView = { on: false, kind: '', id: 0, pos: new T.Vector3(), yaw: 0, pitch: 0, follow: false, label: '' };
+  var rvLight = null;
+  var RV_EYE = 1.45;
+
+  /** 건물 로컬 (u: 정면, v: 오른쪽) → 월드 [x,z]. */
+  function bldAt(b, u, v) {
+    return [
+      b.cx + (-Math.sin(b.angle)) * u + Math.cos(b.angle) * v,
+      b.cz + (-Math.cos(b.angle)) * u + (-Math.sin(b.angle)) * v
+    ];
+  }
 
   function robotDir(yaw, pitch) {
     var cp = Math.cos(pitch);
     return new T.Vector3(Math.sin(yaw) * cp, Math.sin(pitch), Math.cos(yaw) * cp);
   }
 
-  /** [로봇 뷰] — 선택한 로봇의 눈높이. */
-  function enterRobotView(kind) {
+  // ---- 1인칭 충돌 — 건물 벽·가구를 한 목록으로
+  var rvSolids = [];
+  (function () {
+    BLDS.forEach(function (b) {
+      (b.walls || []).forEach(function (w) { rvSolids.push([w[0], w[1], w[2], w[3], w[4]]); });
+      (b.solids || []).forEach(function (f) { rvSolids.push([f[0], f[1], f[2], f[3], f[4]]); });
+    });
+  })();
+
+  function rvInside(x, z, r) {
+    for (var i = 0; i < rvSolids.length; i++) {
+      var w = rvSolids[i];
+      var dx = x - w[0], dz = z - w[1];
+      var sa = Math.sin(w[2]), ca = Math.cos(w[2]);
+      var u = dx * -sa + dz * -ca;
+      var v = dx * ca + dz * -sa;
+      if (Math.abs(u) < w[4] + r && Math.abs(v) < w[3] + r) return true;
+    }
+    return false;
+  }
+
+  /** 1인칭으로 (dx,dz) 만큼 — 벽에 막히면 미끄러진다. */
+  function rvMove(dx, dz) {
+    var len = Math.hypot(dx, dz);
+    if (len < 1e-6) return;
+    var n = Math.max(1, Math.min(32, Math.ceil(len / 0.12)));
+    var sx = dx / n, sz = dz / n;
+    for (var k = 0; k < n; k++) {
+      if (!rvInside(robotView.pos.x + sx, robotView.pos.z + sz, 0.3)) {
+        robotView.pos.x += sx;
+        robotView.pos.z += sz;
+      } else if (!rvInside(robotView.pos.x + sx, robotView.pos.z, 0.3)) {
+        robotView.pos.x += sx;
+      } else if (!rvInside(robotView.pos.x, robotView.pos.z + sz, 0.3)) {
+        robotView.pos.z += sz;
+      } else {
+        break;
+      }
+    }
+    robotView.pos.x = clamp(robotView.pos.x, GX0 + 1, GX1 - 1);
+    robotView.pos.z = clamp(robotView.pos.z, -GZ + 1, GZ - 1);
+  }
+
+  /** 시점을 넘겨 볼 차례 — 로봇 15마리 + 공장 + 은행. */
+  function rvTargets() {
+    var list = [];
+    for (var i = 0; i < rigs.length; i++) {
+      list.push({ kind: 'robot', id: rigs[i].id, name: (rigs[i].data && rigs[i].data.name) || '로봇' });
+    }
+    list.push({ kind: 'factory', name: '협동조합 공장' });
+    list.push({ kind: 'bank', name: '마을 은행' });
+    return list;
+  }
+
+  function enterRobotView(kind, opt) {
+    opt = opt || {};
+    rvLightOff();
     if (interior.open) closeInterior();
+    var label = '';
+    robotView.follow = false;
     if (kind === 'factory' && FC) {
-      // 문으로 들어선 자리에서 컨베이어 생산 라인을 따라 본다.
-      robotView.pos.set(FC.cx + 1.2, 1.55, FC.cz + 2.9);
-      var aim = FC.spots && FC.spots[0] ? FC.spots[0].pos : [FC.cx - 3, FC.cz + 2.9];
-      robotView.yaw = Math.atan2(aim[0] - robotView.pos.x, aim[1] - robotView.pos.z);
+      var fb = BLDS[FC.building || 0] || {};
+      // 문으로 들어와 서서 U자 통로를 따라 본다.
+      var fp = bldAt(fb, 4.1, 3.0);
+      var fa = bldAt(fb, -3.4, 1.6);
+      robotView.pos.set(fp[0], RV_EYE + 0.1, fp[1]);
+      robotView.yaw = Math.atan2(fa[0] - fp[0], fa[1] - fp[1]);
       robotView.kind = 'factory';
+      label = '🏭 협동조합 공장 안';
     } else if (kind === 'bank' && BK) {
-      robotView.pos.set(BK.door[0] - 1.0, 1.5, BK.door[1] + 0.45);
-      robotView.yaw = Math.atan2(BK.post[0] - robotView.pos.x, BK.post[1] - robotView.pos.z);
+      var bb = BLDS[BK.building || 1] || {};
+      var bp = bldAt(bb, 3.4, -3.2);
+      var ba = bldAt(bb, 0.2, 1.6);
+      robotView.pos.set(bp[0], RV_EYE + 0.1, bp[1]);
+      robotView.yaw = Math.atan2(ba[0] - bp[0], ba[1] - bp[1]);
       robotView.kind = 'bank';
+      label = '🏦 마을 은행 안';
+    } else if (kind === 'house') {
+      var owner = opt.owner | 0;
+      var hb = owner < 10 ? BLDS[2 + owner] : BLDS[12 + (owner - 10)];
+      if (!hb) return;
+      var di = hb.doorIn || [hb.cx, hb.cz];
+      robotView.pos.set(di[0], RV_EYE + 0.1, di[1]);
+      robotView.yaw = Math.atan2(hb.cx - di[0], hb.cz - di[1]);
+      robotView.kind = 'house';
+      robotView.id = owner;
+      label = '🏠 ' + (rigById[owner] && rigById[owner].data ? rigById[owner].data.name : '집') + '의 집 안';
+
+      // 주인을 집으로 불러 함께 들어간다.
+      if (owner < 10 && window.PetBridge && window.PetBridge.visitHouse) {
+        try { window.PetBridge.visitHouse(owner); } catch (e) { /* ignore */ }
+      }
     } else {
-      var rig = rigById[selected];
+      var id = opt.id !== undefined ? opt.id : selected;
+      var rig = rigById[id];
       if (!rig) { toast('먼저 로봇을 골라 주세요'); return; }
-      robotView.pos.set(rig.cur.x, 1.45, rig.cur.z);
-      var f = (rig.data && rig.data.face !== undefined) ? rig.data.face : 0;
-      robotView.yaw = f;
+      selected = id;
+      robotView.pos.set(rig.cur.x, RV_EYE, rig.cur.z);
+      robotView.yaw = (rig.data && rig.data.face !== undefined) ? rig.data.face : 0;
       robotView.kind = 'robot';
+      robotView.id = id;
+      robotView.follow = true;
+      label = '🕶 ' + ((rig.data && rig.data.name) || '로봇') + '의 눈높이';
     }
     robotView.pitch = 0;
+    robotView.label = label;
     robotView.on = true;
+    // 머리 전등 — 실내(집·공장·은행)에서도 발밑이 보이게.
+    rvLightOff();
+    rvLight = new T.PointLight(0xfff2dc, 0.75, 11);
+    rvLight.position.copy(robotView.pos);
+    scene.add(rvLight);
     camera.fov = 64;
     camera.updateProjectionMatrix();
     for (var li = 0; li < rigs.length; li++) rigs[li].label.visible = false;
@@ -3418,21 +3498,25 @@
     var vb = document.getElementById('viewbar');
     if (vb) vb.hidden = false;
     var hint = document.getElementById('view-hint');
-    if (hint) {
-      hint.textContent = robotView.kind === 'factory' ? '🏭 협동조합 공장 안 · 끌어서 둘러보기'
-        : (robotView.kind === 'bank' ? '🏦 마을 은행 안 · 끌어서 둘러보기'
-          : '🕶 ' + (rigById[selected] && rigById[selected].data ? rigById[selected].data.name : '로봇') + '의 눈높이 · 끌어서 둘러보기');
-    }
+    if (hint) hint.textContent = label + ' · ◀ ▶ 로 시점 넘기기';
     takeControl();
     manualUntil = Infinity;
-    toast(robotView.kind === 'factory' ? '공장 안으로 들어왔어요 — 생산 라인이 보여요'
-      : (robotView.kind === 'bank' ? '은행 창구와 금고를 둘러보세요' : '로봇의 눈으로 마을을 봐요'));
+    playTap();
+  }
+
+  function rvLightOff() {
+    if (rvLight) {
+      scene.remove(rvLight);
+      rvLight = null;
+    }
   }
 
   function exitRobotView() {
     if (!robotView.on) return;
+    rvLightOff();
     robotView.on = false;
     robotView.kind = '';
+    robotView.follow = false;
     camera.fov = 42.5;
     camera.updateProjectionMatrix();
     for (var li = 0; li < rigs.length; li++) rigs[li].label.visible = labelsOn;
@@ -3442,23 +3526,36 @@
     homeView();
   }
 
-  /** 로봇 뷰에서 앞뒤로 한 걸음(버튼). */
+  /** [◀][▶] — 15마리와 공장·은행 시점을 차례로 넘긴다. */
+  function rvCycle(dir) {
+    var list = rvTargets();
+    if (!list.length) return;
+    var cur = -1;
+    for (var i = 0; i < list.length; i++) {
+      var t = list[i];
+      if (t.kind === robotView.kind && (t.kind !== 'robot' || t.id === robotView.id)) { cur = i; break; }
+    }
+    var next = (cur < 0 ? 0 : (cur + dir + list.length) % list.length);
+    var t2 = list[next];
+    if (t2.kind === 'robot') {
+      enterRobotView('robot', { id: t2.id });
+      if (window.PetBridge && window.PetBridge.onPetTap) {
+        try { window.PetBridge.onPetTap(t2.id); } catch (e) { /* ignore */ }
+      }
+    } else {
+      enterRobotView(t2.kind);
+    }
+    toast(t2.name + ' 시점');
+  }
+
+  /** 로봇 뷰에서 앞뒤로 한 걸음(버튼) — 벽은 뚫지 않는다. */
   function rvStep(dir) {
     if (!robotView.on) return;
-    var d = robotDir(robotView.yaw, 0).multiplyScalar(0.7 * dir);
-    robotView.pos.x += d.x;
-    robotView.pos.z += d.z;
-    robotView.pos.x = clamp(robotView.pos.x, GX0 + 1, GX1 - 1);
-    robotView.pos.z = clamp(robotView.pos.z, -GZ + 1, GZ - 1);
-    // 건물 안이면 벽을 뚫지 않게
-    if (robotView.kind === 'factory' && FC) {
-      robotView.pos.x = clamp(robotView.pos.x, FC.cx - FC.halfW + 0.35, FC.cx + FC.halfW - 0.35);
-      robotView.pos.z = clamp(robotView.pos.z, FC.cz - FC.halfD + 0.35, FC.cz + FC.halfD - 0.35);
-    } else if (robotView.kind === 'bank' && BK) {
-      robotView.pos.x = clamp(robotView.pos.x, BK.cx - BK.halfW + 0.35, BK.cx + BK.halfW - 0.35);
-      robotView.pos.z = clamp(robotView.pos.z, BK.cz - BK.halfD + 0.35, BK.cz + BK.halfD - 0.35);
-    }
+    var d = robotDir(robotView.yaw, 0).multiplyScalar(0.75 * dir);
+    robotView.follow = false;
+    rvMove(d.x, d.z);
   }
+
   var downAt = 0;
   var moved = 0;
   var downX = 0;
@@ -3656,8 +3753,12 @@
       var o = hits[i].object;
       while (o) {
         if (o.userData && o.userData.petId !== undefined) {
-          selected = o.userData.petId;
+          var pid = o.userData.petId;
+          if (robotView.on && robotView.kind === 'robot' && robotView.id === pid) { return; }
+          selected = pid;
           playTap();
+          // 1인칭 중에 다른 로봇을 탭하면 곧바로 그 로봇 눈높이로 옮겨 간다.
+          if (robotView.on) enterRobotView('robot', { id: pid });
           if (window.PetBridge && window.PetBridge.onPetTap) {
             try { window.PetBridge.onPetTap(selected); } catch (e) { /* ignore */ }
           }
@@ -3666,14 +3767,16 @@
         if (o.userData && o.userData.building) {
           if (o.userData.building === 'factory' || o.userData.building === 'bank') {
             enterRobotView(o.userData.building);
-            playTap();
+            return;
+          }
+          if (o.userData.building === 'district' && o.userData.houseOwner !== undefined) {
+            enterRobotView('house', { owner: o.userData.houseOwner });
             return;
           }
         }
-        if (o.userData && o.userData.houseOwner !== undefined && o.userData.houseOwner >= 0 && !interior.open) {
-          // 집을 콕 — 집 안을 보여 준다(주인이 집으로 온다).
-          openInterior(o.userData.houseOwner);
-          playTap();
+        if (o.userData && o.userData.houseOwner !== undefined && o.userData.houseOwner >= 0) {
+          // 집을 콕 — 별도 방 화면 대신 1인칭으로 현관 안에 들어간다.
+          enterRobotView('house', { owner: o.userData.houseOwner });
           return;
         }
         o = o.parent;
@@ -3730,7 +3833,17 @@
 
   function updateCamera(dt, now) {
     if (robotView.on) {
+      if (robotView.follow && robotView.kind === 'robot') {
+        var fg = rigById[robotView.id];
+        if (fg) {
+          robotView.pos.x = fg.cur.x;
+          robotView.pos.z = fg.cur.z;
+          robotView.pos.y = RV_EYE;
+          if (robotView.yaw === null) robotView.yaw = fg.data && fg.data.face !== undefined ? fg.data.face : 0;
+        }
+      }
       camera.position.copy(robotView.pos);
+      if (rvLight) rvLight.position.copy(robotView.pos);
       var dir = robotDir(robotView.yaw, robotView.pitch);
       camera.lookAt(robotView.pos.x + dir.x, robotView.pos.y + dir.y, robotView.pos.z + dir.z);
       camera.updateMatrixWorld();
@@ -3818,6 +3931,21 @@
       var halo = on ? 0.26 * pulse : 0;
       ho.halo.material.opacity += (halo - ho.halo.material.opacity) * Math.min(1, dt * 3);
       ho.doorGlow.material.opacity += ((on ? 0.72 : 0.35) - ho.doorGlow.material.opacity) * Math.min(1, dt * 3);
+      // 주인이 집 안에 있으면 벽·지붕을 살짝 비쳐 로봇이 보이게(그 집 1인칭 중에는 그대로).
+      var camInside = false;
+      if (robotView.on && ho.spec) {
+        camInside = Math.hypot(robotView.pos.x - ho.spec.cx, robotView.pos.z - ho.spec.cz) < 6.0
+          && Math.abs(robotView.pos.y - 1.5) < 4.0;
+      }
+      var ghost = on && !camInside && !(robotView.on && robotView.kind === 'house' && robotView.id === h);
+      var mats = ho.wallMats || [];
+      for (var mi = 0; mi < mats.length; mi++) {
+        var mm = mats[mi];
+        var want = ghost ? 0.22 : 1;
+        if (ghost && !mm.transparent) { mm.transparent = true; mm.depthWrite = false; }
+        mm.opacity += (want - mm.opacity) * Math.min(1, dt * 4);
+        if (!ghost && mm.transparent && mm.opacity > 0.96) { mm.transparent = false; mm.opacity = 1; mm.depthWrite = true; }
+      }
     }
   }
 
@@ -4032,7 +4160,7 @@
       '<button data-tab="sum" type="button">요약</button><button data-tab="big" type="button">큰 거래·경기</button><button data-tab="wallet" type="button">로봇 지갑</button>' +
       '</div><div id="ledger-body"></div></div>' +
       '<div id="room" class="ov panel" hidden><span id="room-text"></span><button id="room-exit" type="button">나가기</button></div>' +
-      '<div id="viewbar" class="ov" hidden><span class="hint" id="view-hint">🕶 로봇 눈높이 · 끌어서 둘러보기</span><button id="view-up" type="button">▲</button><button id="view-down" type="button">▼</button><button id="view-exit" class="exit" type="button">나가기</button></div>' +
+      '<div id="viewbar" class="ov" hidden><button id="view-prev" type="button" title="이전 시점">◀</button><span class="hint" id="view-hint">🕶 로봇 눈높이 · 끌어서 둘러보기</span><button id="view-next" type="button" title="다음 시점">▶</button><button id="view-up" type="button" title="앞으로">▲</button><button id="view-down" type="button" title="뒤로">▼</button><button id="view-exit" class="exit" type="button">나가기</button></div>' +
       '<div id="obsHint" class="ov" hidden>화면을 탭하면 UI 가 돌아와요</div>' +
       '<div id="toast" class="ov panel" hidden></div>';
     var wrap = document.createElement('div');
@@ -4089,6 +4217,8 @@
     on('view-exit', function () { exitRobotView(); });
     on('view-up', function () { rvStep(1); });
     on('view-down', function () { rvStep(-1); });
+    on('view-prev', function () { rvCycle(-1); });
+    on('view-next', function () { rvCycle(1); });
     document.getElementById('obsHint').addEventListener('click', function (e) {
       e.stopPropagation();
       setObserver(false);
@@ -4729,7 +4859,8 @@
       }
       homeView();
     },
-    openHouse: function (i) { openInterior(i | 0); },
+    openHouse: function (i) { enterRobotView('house', { owner: i | 0 }); },
+    cycleView: function (d) { rvCycle(d || 1); },
     closeHouse: function () { closeInterior(); },
     home: function () { closeInterior(); homeView(); },
     setSilent: function () { setSound(false); },
