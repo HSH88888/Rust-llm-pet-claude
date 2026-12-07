@@ -815,6 +815,7 @@ impl World {
         if let Some(w) = store::load_world(&dir.join(WORLD_FILE)) {
             let mut w = w;
             w.dir = Some(dir.to_path_buf());
+            w.resettle();
             return w;
         }
         let mut w = Self::new();
@@ -824,7 +825,25 @@ impl World {
 
     pub fn attached(mut self, dir: &Path) -> Self {
         self.dir = Some(dir.to_path_buf());
+        self.resettle();
         self
+    }
+
+    /// 저장된 옛 좌표를 지금 배치에 맞춘다 — 집·단지 자리가 바뀌었으니 home 을 다시 잡고,
+    /// 벽·가구에 걸린 로봇은 밖으로 밀어낸다(돈·전적·가구·가르친 뇌는 그대로).
+    pub fn resettle(&mut self) {
+        for i in 0..self.pets.len() {
+            let ([hx, hz], hyaw) = home_point(i);
+            let p = &mut self.pets[i];
+            p.home_x = hx;
+            p.home_z = hz;
+            p.home_yaw = hyaw;
+            if p.at_home {
+                p.pos = [hx, 0.0, hz];
+                p.target = [hx, 0.0, hz];
+            }
+            layout::push_out(&mut p.pos);
+        }
     }
 
     pub fn save(&self) -> std::io::Result<bool> {
