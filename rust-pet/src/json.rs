@@ -491,7 +491,7 @@ pub fn world_json(w: &World) -> String {
         w.factory_vault,
         w.factory_sales,
         w.dividends_paid,
-        crate::world::VILLAGER_COUNT,
+        crate::world::ACTOR_COUNT,
         w.merchant_fees,
         w.factory_wages,
         w.bank_capital,

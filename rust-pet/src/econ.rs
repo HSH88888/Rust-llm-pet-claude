@@ -1,18 +1,24 @@
-//! 마을 경제 `v1.4.3` — 지갑(보유 금액·예금·대출·집 10단계·장비·가구·전적), 1:1 트랙 내기와
+//! 마을 경제 `v1.5.0` — 지갑(보유 금액·예금·대출·집 10단계·장비·가구·전적), 1:1 트랙 내기와
 //! 응원 배당 정산, 상가 6곳의 구매 판단, 협동조합 공장의 순환 정산·배당, 마을 은행의 예금·대출,
 //! 알바, 거래 장부.
 //!
 //! 이 모듈은 **순수 계산만** 한다(좌표 이동·생활 틱은 `world.rs`, 좌표는 `layout.rs`).
 //! 그래야 돈이 새거나 사라지지 않는지를 단위 테스트로 바로 확인할 수 있다.
 //!
-//! * 10마리 로봇은 각자 `1,000만 원`으로 시작한다. 심판·상인·은행장·새 이웃도 따로 잔고를 갖는다.
-//! * 내기 판돈은 두 로봇이 각자 걸고, 이긴 쪽이 판돈 전부에서 심판 수수료를 뺀 상금을 받는다.
+//! * 12마리 생활 로봇은 각자 `1,000만 원`으로 시작한다. 심판·상인·은행장도 따로 잔고를 갖는다.
+//! * 내기 판돈은 두 로봇이 각자 걸고, 이긴 쪽이 판돈에서 심판 수수료와 **완주 수당 둘**을 뺀 상금을 받는다.
 //! * 관전 로봇의 응원 투자는 **파리뮤추얼** — 이긴 쪽에 건 사람들이 진 쪽 응원금을 나눠 갖는다.
 //! * 상가 6곳: 장비점·건축사무소·가구점·마트·카페·충전소. 물건값의 **82%는 협동조합 공장 금고**로,
-//!   **18%만 상인(장돌) 수수료**로 간다. 금고가 차면 마을 로봇 모두에게 **배당**으로 돌아간다.
+//!   **18%만 상인(장돌) 수수료**로 간다. 금고가 차면 **열다섯 마리 모두**에게 똑같이 **배당**한다.
+//! * **환류**: 상인·심판·은행에 일정액 넘게 쌓인 돈은 협동조합 금고로 되돌아가 배당·복지의 재원이 된다
+//!   (한 곳에 돈이 갇히지 않는다).
 //! * **마을 은행**: 예금에 이자를 주고, 집·장비를 살 때 모자란 돈을 대출해 준다(상환은 이자 포함).
-//! * **닫힌 경제**: 알바비는 허공에서 생기지 않고 고용주(상인·심판·공장 금고·은행)가 자기 지갑에서
-//!   준다. 모두 바닥일 때만 마을 지원금이 나온다(장부에 따로 남는다).
+//! * **닫힌 경제**: 알바비는 허공에서 생기지 않고 **협동조합 금고**(모자라면 상인·심판·은행)가
+//!   자기 금고에서 준다. 모두 바닥일 때만 마을 지원금이 나온다(장부에 따로 남는다).
+//! * **품삯 인상·이자 인하**: 하루 품삯 48만(자발적 알바 64만), 대출 이자 2%·예금 이자 0.12%.
+//!   예금은 1인 300만까지 — 마을 돈이 금고 속에 갇히지 않는다.
+//! * **경주 완주 수당**: 져도 완주하면 수당이 나오고, 판돈은 잔고의 2.5%(최대 50만)로 묶어
+//!   한 판에 빈곤선 아래로 떨어지지 않는다.
 //! * 경주 속도는 출발 순간 고정되지 않는다 — **체력**이 떨어지고 **막판 스퍼트**가 터져 역전이 난다.
 
 pub use crate::layout::{start_point, track_point, track_yaw, LAP_LENGTH};
@@ -29,30 +35,42 @@ pub const BANK_START: i64 = 6_000_000;
 pub const POOR_LINE: i64 = 500_000;
 /// 상점에서 사고도 남겨 두는 생활비.
 pub const RESERVE: i64 = 400_000;
-/// 알바 한 번의 품삯.
-pub const JOB_PAY: i64 = 180_000;
+/// 알바 한 번의 품삯 — 집(40만~2,200만)·장비(50만~420만)값에 맞춘 하루 품삯.
+pub const JOB_PAY: i64 = 480_000;
 /// 공장·상점 자발적 알바는 조금 더 준다(더 벌고 싶은 로봇이 스스로 나선다).
-pub const SIDE_JOB_PAY: i64 = 240_000;
-/// 판돈 하한·상한 — 잔고의 5%를 걸되 이 범위로 자른다.
-pub const STAKE_MIN: i64 = 200_000;
-pub const STAKE_MAX: i64 = 1_000_000;
+pub const SIDE_JOB_PAY: i64 = 640_000;
+/// 판돈 하한·상한 — 잔고의 2.5%를 걸되 이 범위로 자른다(한 판에 몰락하지 않게).
+pub const STAKE_MIN: i64 = 100_000;
+pub const STAKE_MAX: i64 = 500_000;
 /// 응원 투자 하한·상한 — 잔고의 2.5%.
 pub const CHEER_MIN: i64 = 50_000;
 pub const CHEER_MAX: i64 = 100_000;
+/// 경주 완주 수당 — 판돈(팟)의 이만큼을 두 주자가 나눠 갖는다(이겨도 져도).
+pub const RACE_FINISH_BPS: i64 = 1_200;
 /// 심판 수수료 4% (판돈), 응원 배당 수수료 5% (진 쪽 응원금).
 pub const FEE_BPS: i64 = 400;
 pub const CHEER_FEE_BPS: i64 = 500;
 /// 상가 판매 대금 중 상인(장돌)이 갖는 수수료 몫 — 18%. 나머지 82%는 협동조합 공장 금고로.
 pub const FACTORY_FEE_BPS: i64 = 1_800;
 /// 공장 금고가 이만큼 쌓이면 마을 로봇들에게 배당한다.
-pub const FACTORY_VAULT_GOAL: i64 = 1_200_000;
-/// 은행 — 예금 이자율(지급 주기마다 0.35%) · 대출 이자율(상환 시 0.9%).
-pub const DEPOSIT_RATE_BPS: i64 = 350;
-pub const LOAN_RATE_BPS: i64 = 900;
+pub const FACTORY_VAULT_GOAL: i64 = 1_500_000;
+/// 배당은 금고의 이만큼(80%)만 풀고 나머지는 품삯·복지 쿠션으로 남긴다(만분율).
+pub const DIVIDEND_SHARE_BPS: i64 = 8_000;
+/// 한 곳에 갇히지 않도록 상인·심판·은행이 들고 있을 수 있는 최대 잔고 — 넘는 돈은 금고로 환류.
+pub const MERCHANT_FLOAT: i64 = 5_000_000;
+pub const REFEREE_FLOAT: i64 = 3_000_000;
+pub const BANK_FLOAT: i64 = 8_000_000;
+/// 복지 — 현금이 이 아래로 떨어진 마을 로봇은 금고에서 이만큼까지 채워 준다.
+pub const WELFARE_FLOOR: i64 = 1_500_000;
+/// 은행 — 예금 이자율(지급 주기마다 0.12%) · 대출 이자율(상환 시 0.2%).
+pub const DEPOSIT_RATE_BPS: i64 = 120;
+pub const LOAN_RATE_BPS: i64 = 200;
 /// 예금·대출의 최소 단위.
 pub const DEPOSIT_MIN: i64 = 300_000;
 pub const LOAN_MIN: i64 = 600_000;
-pub const LOAN_MAX: i64 = 8_000_000;
+pub const LOAN_MAX: i64 = 5_000_000;
+/// 한 로봇이 은행에 맡길 수 있는 최대액 — 마을 돈이 예금 속에 갇히지 않게.
+pub const DEPOSIT_MAX: i64 = 3_000_000;
 
 /// 집 단계 이름 — 1단계 텐트에서 10단계 스마트 타워까지.
 pub const HOUSE_NAMES: [&str; 10] = [
@@ -255,9 +273,16 @@ impl Wallet {
     }
 }
 
-/// 이 로봇이 걸 판돈 — 잔고의 5%, 20만~100만 원.
+/// 이 로봇이 걸 판돈 — 잔고의 2.5%, 10만~50만 원.
+///
+/// 지고 나도 `POOR_LINE + RESERVE`(90만)는 남도록 잔고의 절반을 넘기지 않는다.
+/// 그만큼도 걸 수 없으면 0 — 경주를 하지 않는다.
 pub fn stake_for(money: i64) -> i64 {
-    (money / 20).clamp(STAKE_MIN, STAKE_MAX)
+    let spare = money - (POOR_LINE + RESERVE);
+    if spare <= 0 {
+        return 0;
+    }
+    (money / 40).clamp(STAKE_MIN, STAKE_MAX).min(spare / 2)
 }
 
 /// 응원 투자 금액 — 잔고의 2.5%, 5만~10만 원.
@@ -442,6 +467,8 @@ pub struct Settlement {
     pub fee: i64,
     /// 이긴 주자가 받는 상금
     pub prize: i64,
+    /// 주자 한 명이 받는 완주 수당(이겨도 져도) — 판돈에서 뺀다.
+    pub finish: i64,
     /// 심판이 가져가는 응원 배당 수수료
     pub cheer_fee: i64,
     /// 응원한 로봇별 돌려받는 금액
@@ -450,7 +477,7 @@ pub struct Settlement {
     pub stake: i64,
 }
 
-/// 심판 정산 — 판돈에서 수수료를 떼고, 응원 배당은 파리뮤추얼로 나눈다.
+/// 심판 정산 — 판돈에서 수수료와 완주 수당을 빼고, 응원 배당은 파리뮤추얼로 나눈다.
 ///
 /// * 아무도 이긴 쪽에 걸지 않았으면 응원금은 그대로 돌려준다(수수료 없음).
 /// * 진 쪽 응원금이 없으면(모두 같은 편) 응원금도 그대로 돌려준다.
@@ -459,7 +486,9 @@ pub fn settle(stake: i64, winner: u8, bets: &[Cheer]) -> Settlement {
     let stake = stake.max(0);
     let pot = stake.saturating_mul(2);
     let fee = pot * FEE_BPS / 10_000;
-    let prize = pot - fee;
+    // 완주 수당은 판돈 안에서 — 마을 금고를 축내지 않는다.
+    let finish = (pot * RACE_FINISH_BPS / 10_000).min((pot - fee) / 2).max(0);
+    let prize = pot - fee - finish * 2;
 
     let total: i64 = bets.iter().map(|b| b.amount.max(0)).sum();
     let win_stake: i64 = bets
@@ -473,6 +502,7 @@ pub fn settle(stake: i64, winner: u8, bets: &[Cheer]) -> Settlement {
         pot,
         fee,
         prize,
+        finish,
         cheer_fee: 0,
         payouts: Vec::new(),
         stake,
@@ -847,13 +877,10 @@ impl Job {
         }
     }
 
-    /// 품삯을 주는 쪽 — 공장 일은 공장 금고, 나머지는 심판·상인.
+    /// 품삯을 주는 쪽 — 마을의 일감은 모두 **협동조합 금고**(마을 공동 금전출납)가 고용한다.
+    /// 금고가 비면 상인·심판·은행이 대신 주고, 그마저 없으면 마을 지원금.
     pub fn paid_by(self) -> Payer {
-        match self {
-            Job::Track => Payer::Referee,
-            Job::Factory => Payer::Factory,
-            _ => Payer::Merchant,
-        }
+        Payer::Factory
     }
 
     /// 자발적으로 나서는 일(더 벌고 싶을 때)인가 — 품삯이 조금 더 크다.
@@ -910,8 +937,8 @@ pub fn wage_payer(job: Job, v: &Vaults) -> Payer {
     if can(first) {
         return first;
     }
-    // 다른 고용주가 대신 준다 — 심판 → 상인 → 공장 → 은행 순.
-    for p in [Payer::Merchant, Payer::Referee, Payer::Factory, Payer::Bank] {
+    // 금고가 모자라면 상인 → 심판 → 은행이 대신 준다. 모두 바닥일 때만 마을 지원금.
+    for p in [Payer::Merchant, Payer::Referee, Payer::Bank] {
         if p != first && can(p) {
             return p;
         }
@@ -967,16 +994,28 @@ pub fn factory_split(price: i64) -> (i64, i64) {
 }
 
 /// 공장 금고가 목표액을 넘었으면 로봇 수만큼 나눠 줄 몫을 돌려준다.
-/// (나눗셈 끝전은 금고에 남겨 한 푼도 새지 않는다.)
+/// 금고의 `DIVIDEND_SHARE_BPS`(80%)만 풀어 품삯·복지 쿠션을 남기고,
+/// 나눗셈 끝전은 금고에 남겨 한 푼도 새지 않는다.
 pub fn dividend(vault: i64, receivers: usize) -> Option<(i64, i64)> {
     if receivers == 0 || vault < FACTORY_VAULT_GOAL {
         return None;
     }
-    let per = vault / receivers as i64;
+    let pot = vault.max(0) * DIVIDEND_SHARE_BPS / 10_000;
+    let per = pot / receivers as i64;
     if per <= 0 {
         return None;
     }
     Some((per, per * receivers as i64))
+}
+
+/// 한 곳에 갇힌 돈을 금고로 되돌린다 — `cap` 을 넘는 몫을 돌려준다(0이면 없음).
+pub fn reflux(balance: i64, cap: i64) -> i64 {
+    (balance - cap).max(0)
+}
+
+/// 복지 — 현금이 `WELFARE_FLOOR` 아래로 떨어진 로봇에게 채워 줄 금액.
+pub fn welfare_gap(money: i64) -> i64 {
+    (WELFARE_FLOOR - money).max(0)
 }
 
 // ---------------------------------------------------------------- 마을 은행
@@ -999,12 +1038,14 @@ pub fn loan_due_share(loan: i64, principal: i64) -> i64 {
 }
 
 /// 은행에 예금할 만한가 — 현금이 넉넉하고 예금이 현금의 절반보다 적을 때.
+/// 생활비를 남기고도 크게 남는 돈의 35%만 맡긴다(장바구니 현금은 손에 쥐고 있게).
 pub fn plan_deposit(w: &Wallet) -> Option<i64> {
-    let spare = w.money - RESERVE * 3;
-    if spare < DEPOSIT_MIN || w.deposit * 2 >= w.money {
+    let spare = w.money - RESERVE * 8;
+    let room = DEPOSIT_MAX - w.deposit;
+    if spare < DEPOSIT_MIN * 2 || room < DEPOSIT_MIN || w.deposit * 2 >= w.money {
         return None;
     }
-    Some((spare * 45 / 100).max(DEPOSIT_MIN).min(spare))
+    Some((spare * 35 / 100).max(DEPOSIT_MIN).min(spare).min(room))
 }
 
 /// 다음에 사고 싶은 큰 살림의 값 — 돈이 모자라도 계획은 세운다(대출 판단용).
@@ -1034,23 +1075,27 @@ pub fn plan_loan(w: &Wallet, reserve: i64) -> Option<i64> {
     Some((short + LOAN_MIN / 2).min(LOAN_MAX))
 }
 
-/// 빚을 갚을 수 있는가 — 생활비를 남기고도 넉넉할 때.
+/// 빚을 갚을 수 있는가 — 생활비를 남기고도 **원금과 이자를 한 번에** 갚을 수 있을 때만.
+/// 잘게 여러 번 갚으면 이자가 자주 붙어 빚 굴레가 생기므로 한 번에 끝낸다.
 pub fn plan_repay(w: &Wallet) -> Option<i64> {
     if w.loan <= 0 {
         return None;
     }
-    let spare = w.money - RESERVE * 4;
-    if spare < LOAN_MIN / 2 {
+    let due = loan_due(w.loan);
+    // 현금이 모자라도 예금을 깨서 갚을 수 있다(이자를 내고도 생활비는 남긴다).
+    if w.money + w.deposit - due < RESERVE * 2 {
         return None;
     }
-    Some(spare.min(w.loan))
+    Some(w.loan)
 }
 
 // ---------------------------------------------------------------- 트랙 속도
 
 /// 처음 속도(m/s) — 성격 속도·장비·기운으로 정해진다. 한 바퀴(약 96 m)에 13~30초.
 pub fn race_speed(design_speed: f32, gear: u8, energy: f32) -> f32 {
-    let base = 3.6 + design_speed.clamp(0.0, 1.0) * 1.8;
+    // 성격 속도 차이는 절반으로 눌러 판을 뒤집을 여지를 남긴다(느린 로봇도 스퍼트로 이긴다).
+    let d = 0.5 + (design_speed.clamp(0.0, 1.0) - 0.5) * 0.55;
+    let base = 3.6 + d * 1.8;
     let gear_bonus = 1.0 + GEAR_SPEED[gear.min(4) as usize];
     let energy_bonus = (energy.clamp(0.0, 1.0) - 0.4).max(0.0) * 0.6;
     base * gear_bonus + energy_bonus
@@ -1097,6 +1142,8 @@ pub enum DealKind {
     Interest,
     /// 대출·상환 (은행 ↔ who)
     Loan,
+    /// 마을 환류·복지 (상인·심판·은행 → 협동조합 금고, 금고 → who)
+    Welfare,
 }
 
 impl DealKind {
@@ -1112,6 +1159,7 @@ impl DealKind {
             DealKind::Deposit => "deposit",
             DealKind::Interest => "interest",
             DealKind::Loan => "loan",
+            DealKind::Welfare => "welfare",
         }
     }
 
@@ -1126,7 +1174,8 @@ impl DealKind {
             6 => DealKind::Dividend,
             7 => DealKind::Deposit,
             8 => DealKind::Interest,
-            _ => DealKind::Loan,
+            9 => DealKind::Loan,
+            _ => DealKind::Welfare,
         }
     }
 
@@ -1142,12 +1191,18 @@ impl DealKind {
             DealKind::Deposit => 7,
             DealKind::Interest => 8,
             DealKind::Loan => 9,
+            DealKind::Welfare => 10,
         }
     }
 
     /// 장부 카드에서 '큰 거래'로 묶어 보여 줄 종류인가.
     pub fn major(self) -> bool {
         !matches!(self, DealKind::Buy)
+    }
+
+    /// 마을 금고에 돈이 돌아오는 쪽인가(환류·복지 재원).
+    pub fn into_fund(self) -> bool {
+        matches!(self, DealKind::Welfare)
     }
 }
 
@@ -1220,11 +1275,28 @@ mod tests {
 
     #[test]
     fn ten_million_stake_and_cheer_are_small_share() {
-        assert_eq!(stake_for(START_MONEY), 500_000);
-        assert_eq!(stake_for(1_000_000), 200_000); // 하한
+        assert_eq!(stake_for(START_MONEY), 250_000);
+        // 잃어도 빈곤선(50만)+생활비(40만)는 남는다 — 100만이면 5만까지만.
+        assert_eq!(stake_for(1_000_000), 50_000);
+        assert_eq!(stake_for(POOR_LINE + RESERVE), 0, "아슬아슬하면 안 건다");
         assert_eq!(stake_for(200_000_000), STAKE_MAX);
         assert_eq!(cheer_for(START_MONEY), 100_000); // 상한
         assert_eq!(cheer_for(600_000), CHEER_MIN);
+    }
+
+    #[test]
+    fn a_lost_race_never_drops_a_robot_under_the_poor_line() {
+        for money in [900_001, 1_000_000, 1_500_000, 3_000_000, 10_000_000, 400_000_000] {
+            let stake = stake_for(money);
+            assert!(stake <= STAKE_MAX, "{money}: {stake}");
+            assert!(money - stake >= POOR_LINE + RESERVE / 2, "{money} - {stake}");
+        }
+        // 완주 수당을 받으면 한 판에 줄어드는 돈은 더 작다.
+        for money in [900_001, 1_500_000, 3_000_000, 10_000_000] {
+            let stake = stake_for(money);
+            let finish = settle(stake, 0, &[]).finish;
+            assert!(money - stake + finish >= POOR_LINE, "{money} - {stake} + {finish}");
+        }
     }
 
     #[test]
@@ -1232,10 +1304,16 @@ mod tests {
         let s = settle(500_000, 0, &[]);
         assert_eq!(s.pot, 1_000_000);
         assert_eq!(s.fee, 40_000);
-        assert_eq!(s.prize, 960_000);
+        // 완주 수당 12%씩 — 둘 몫을 빼고도 상금이 남는다.
+        assert_eq!(s.finish, 120_000);
+        assert_eq!(s.prize, 1_000_000 - 40_000 - 240_000);
         assert!(s.payouts.is_empty());
-        // 이긴 쪽 순이익 = 상금 - 판돈 = 460,000, 심판 수수료 40,000 → 합이 판돈과 같다.
-        assert_eq!(s.prize - s.stake + s.fee, s.stake);
+        // 판돈은 상금 + 완주 수당 둘 + 심판 수수료로 정확히 나뉜다(한 푼도 새지 않는다).
+        assert_eq!(s.prize + s.finish * 2 + s.fee, s.pot);
+        // 이긴 쪽 순이익 = 상금 + 완주 수당 - 판돈, 진 쪽 = 완주 수당 - 판돈.
+        assert!(s.prize + s.finish - s.stake > 0);
+        assert!(s.finish - s.stake < 0, "져도 잃는 돈은 판돈보다 작다");
+        assert!(s.finish - s.stake >= -(s.stake * 8 / 10), "잃어도 판돈의 80%를 넘지 않는다");
     }
 
     #[test]
@@ -1366,15 +1444,28 @@ mod tests {
     }
 
     #[test]
+    fn a_job_now_pays_a_realistic_daily_wage() {
+        // 집·장비·가구 값을 하루 일당 몇 번으로 살 수 있는지 — 짜지 않아야 한다.
+        assert!(JOB_PAY >= HOUSE_COST[1], "오두막 한 채는 하루 품삯으로");
+        assert!(SIDE_JOB_PAY >= GEAR_COST[1], "운동화는 공장 알바 한 번으로");
+        assert!(JOB_PAY > RESERVE, "한 번 일하면 생활비를 남긴다");
+        assert!(SIDE_JOB_PAY > JOB_PAY);
+        // 예전 품삯(18만)으로는 최저 집(40만)도 하루에 못 샀다.
+        assert!(JOB_PAY >= 180_000 * 2);
+    }
+
+    #[test]
     fn wages_come_from_the_employer_and_support_only_when_all_are_broke() {
         let rich = Vaults { referee: 3_000_000, merchant: 3_000_000, factory: 3_000_000, bank: 3_000_000 };
-        assert_eq!(wage_payer(Job::Track, &rich), Payer::Referee);
-        assert_eq!(wage_payer(Job::Delivery, &rich), Payer::Merchant);
-        assert_eq!(wage_payer(Job::Factory, &rich), Payer::Factory);
-        // 고용주가 바닥이면 다른 고용주가 낸다.
-        let dry = Vaults { referee: 100_000, merchant: 3_000_000, factory: 0, bank: 0 };
+        // 마을 일감은 모두 협동조합 금고가 고용한다.
+        for job in [Job::Track, Job::Delivery, Job::Park, Job::Factory, Job::ShopHelp] {
+            assert_eq!(wage_payer(job, &rich), Payer::Factory, "{:?}", job);
+        }
+        // 금고가 바닥이면 상인·심판·은행이 대신 준다.
+        let dry = Vaults { referee: 3_000_000, merchant: 3_000_000, factory: 0, bank: 0 };
         assert_eq!(wage_payer(Job::Track, &dry), Payer::Merchant);
         assert_eq!(wage_payer(Job::Park, &Vaults { referee: 3_000_000, merchant: 100_000, factory: 0, bank: 0 }), Payer::Referee);
+        assert_eq!(wage_payer(Job::Park, &Vaults { referee: 0, merchant: 0, factory: 0, bank: 5_000_000 }), Payer::Bank);
         assert_eq!(wage_payer(Job::Park, &Vaults::default()), Payer::Support);
         // 돈 많은 고용주의 일이 더 자주 난다.
         let rich_ref = (0..100).filter(|k| pick_job(*k as f32 / 100.0, &rich) == Job::Track).count();
@@ -1472,14 +1563,27 @@ mod tests {
     fn the_factory_pays_dividends_that_add_up_to_the_vault_share() {
         assert_eq!(dividend(100_000, 15), None, "금고가 모자라면 배당 없음");
         let (per, total) = dividend(1_500_000, 15).expect("배당");
-        assert_eq!(per, 100_000);
-        assert_eq!(total, 1_500_000);
-        assert!(total <= 1_500_000);
+        assert_eq!(per, 80_000, "금고의 80%만 15마리 몫으로");
+        assert_eq!(total, 1_200_000);
+        assert!(total < 1_500_000, "품삯·복지 쿠션은 금고에 남는다");
         // 끝전은 금고에 남는다.
         let (per, total) = dividend(1_500_001, 15).expect("배당");
-        assert_eq!(per, 100_000);
-        assert_eq!(total, 1_500_000);
+        assert_eq!(per, 80_000);
+        assert_eq!(total, 1_200_000);
         assert_eq!(dividend(2_000_000, 0), None);
+    }
+
+    #[test]
+    fn money_heaped_in_one_place_flows_back_to_the_village_fund() {
+        // 상인·심판·은행이 들고 있을 수 있는 몫을 넘으면 금고로 돌아간다.
+        assert_eq!(reflux(4_000_000, MERCHANT_FLOAT), 0, "장사 밑천은 남긴다");
+        assert_eq!(reflux(9_000_000, MERCHANT_FLOAT), 4_000_000);
+        assert_eq!(reflux(1_000_000, REFEREE_FLOAT), 0);
+        assert_eq!(reflux(12_500_000, BANK_FLOAT), 4_500_000);
+        // 복지 — 빈곤선 아래로 떨어진 로봇은 생활비 선까지 채운다.
+        assert_eq!(welfare_gap(POOR_LINE), WELFARE_FLOOR - POOR_LINE);
+        assert_eq!(welfare_gap(WELFARE_FLOOR), 0);
+        assert_eq!(welfare_gap(9_000_000), 0);
     }
 
     #[test]
@@ -1498,12 +1602,16 @@ mod tests {
         let amount = plan_loan(&w, RESERVE).expect("대출");
         assert!(amount >= LOAN_MIN && amount <= LOAN_MAX);
         w.loan = amount;
-        assert!(loan_due(amount) > amount, "이자가 붙는다");
+        // 이자는 낮다 — 빚 굴레가 생기지 않는다(원금의 2%).
+        assert_eq!(loan_due(amount), amount + amount * 200 / 10_000);
+        assert!(loan_due(amount) - amount <= amount / 40, "이자가 2.5%를 넘지 않는다");
         assert!(plan_loan(&w, RESERVE).is_none(), "이미 빚이 있으면 더 안 빌린다");
-        // 상환
-        w.money = 4_000_000;
+        // 상환 — 한 번에 원금+이자를 갚을 수 있을 때만(잘게 갚아 이자가 자꾸 붙지 않게).
+        w.money = 6_000_000;
         let repay = plan_repay(&w).expect("상환");
-        assert!(repay > 0 && repay <= w.loan);
+        assert_eq!(repay, amount, "빚을 한 번에 끝낸다");
+        w.money = 4_000_000;
+        assert_eq!(plan_repay(&w), None, "이자를 내고도 생활비가 남아야 갚는다");
         w.money = 500_000;
         assert_eq!(plan_repay(&w), None);
     }

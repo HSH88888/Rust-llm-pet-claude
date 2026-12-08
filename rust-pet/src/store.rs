@@ -321,6 +321,11 @@ fn encode_v4_tail(w: &World, out: &mut Vec<u8>, version: u32) {
         out.extend_from_slice(&w.merchant_fees.to_le_bytes());
         out.extend_from_slice(&w.factory_wages.to_le_bytes());
     }
+    // v7: 환류·복지 누계
+    if version >= 7 {
+        out.extend_from_slice(&w.welfare_in.to_le_bytes());
+        out.extend_from_slice(&w.welfare_out.to_le_bytes());
+    }
 }
 
 pub fn decode_world(bytes: &[u8]) -> Option<World> {
@@ -560,10 +565,16 @@ pub fn decode_world(bytes: &[u8]) -> Option<World> {
         at += 8;
         world.factory_wages = i64::from_le_bytes(bytes.get(at..at + 8)?.try_into().ok()?).max(0);
         at += 8;
-        // 남는 바이트가 있으면(옛 저장에 없는 꼬리) 무시하지 않고 손상으로 본다.
-        if at != body_end {
-            return None;
-        }
+    }
+    if version >= 7 {
+        world.welfare_in = i64::from_le_bytes(bytes.get(at..at + 8)?.try_into().ok()?).max(0);
+        at += 8;
+        world.welfare_out = i64::from_le_bytes(bytes.get(at..at + 8)?.try_into().ok()?).max(0);
+        at += 8;
+    }
+    // 남는 바이트가 있으면(옛 저장에 없는 꼬리) 무시하지 않고 손상으로 본다.
+    if at != body_end {
+        return None;
     }
     Some(world)
 }
@@ -715,6 +726,30 @@ mod tests {
         assert_eq!(back.pets.len(), ACTOR_COUNT);
         assert_eq!(back.pets[crate::world::BANKER].role, "banker");
         assert_eq!(back.pets[crate::world::RESIDENT_A].name, "보람");
+    }
+
+    #[test]
+    fn a_v6_save_still_opens_with_the_new_welfare_books() {
+        let mut w = World::new();
+        w.pets[6].wallet.money = 7_400_000;
+        w.pets[6].wallet.house = 5;
+        w.pets[6].wallet.deposit = 1_200_000;
+        w.pets[6].wallet.loan = 600_000;
+        w.factory_vault = 4_100_000;
+        w.dividends_paid = 12_000_000;
+        w.merchant_fees = 3_300_000;
+        w.bank_capital = 2_200_000;
+        w.welfare_in = 9_999_999; // v6 에는 없는 값
+        let back = decode_world(&encode_world_as(&w, 6)).expect("v6 저장도 열린다");
+        let p = &back.pets[6];
+        assert_eq!(p.wallet.money, 7_400_000, "지갑은 그대로");
+        assert_eq!((p.wallet.house, p.wallet.deposit, p.wallet.loan), (5, 1_200_000, 600_000));
+        assert_eq!(back.factory_vault, 4_100_000);
+        assert_eq!(back.dividends_paid, 12_000_000);
+        assert_eq!(back.merchant_fees, 3_300_000);
+        assert_eq!(back.bank_capital, 2_200_000);
+        // v7 에서 더해진 환류·복지 장부는 0에서 시작한다.
+        assert_eq!((back.welfare_in, back.welfare_out), (0, 0));
     }
 
     #[test]

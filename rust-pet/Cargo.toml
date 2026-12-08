@@ -1,9 +1,9 @@
 [package]
 name = "rust-pet"
-version = "1.4.3"
+version = "1.5.0"
 edition = "2021"
 rust-version = "1.70"
-description = "듣고 표정으로 답하는 순수 러스트 120-상태 감정 펫 마을 (집 10단계·협동조합 공장·마을 은행·로봇 뷰 v1.4.2, 외부 크레이트 0개)"
+description = "듣고 표정으로 답하는 순수 러스트 120-상태 감정 펫 마을 (집 10단계·협동조합 공장·마을 은행·풍요 경제 v1.5.0, 외부 크레이트 0개)"
 license = "MIT"
 
 [lib]
