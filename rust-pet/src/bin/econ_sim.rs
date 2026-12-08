@@ -57,6 +57,8 @@ fn main() {
     let args: Vec<String> = env::args().collect();
     let hours: f32 = args.get(1).and_then(|s| s.parse().ok()).unwrap_or(24.0);
     let out = args.get(2).cloned().unwrap_or_else(|| "econ_sim.txt".to_string());
+    // 틱 간격(초) — 앱은 0.5초, 백그라운드 서비스는 8초. 기본 1초.
+    let dt: f32 = args.get(3).and_then(|s| s.parse().ok()).unwrap_or(1.0);
 
     let mut w = World::new();
     w.time_override = Some(13.0);
@@ -65,10 +67,11 @@ fn main() {
     let mut cash_samples: Vec<i64> = Vec::new();
     let start = w.total_money();
     let seconds = hours * 3600.0;
-    let steps = seconds as usize;
+    let steps = (seconds / dt) as usize;
+    let sample_every = (1800.0 / dt) as usize;
     for k in 0..steps {
-        w.tick(1.0);
-        if k % 1800 == 1799 {
+        w.tick(dt);
+        if sample_every > 0 && k % sample_every == sample_every - 1 {
             let hs: Vec<f32> = VILLAGER_IDS.iter().map(|&i| &w.pets[i]).map(happiness).collect();
             hap_samples.push(hs.iter().sum::<f32>() / hs.len() as f32);
             let cs: Vec<i64> = VILLAGER_IDS.iter().map(|&i| &w.pets[i]).map(|p| p.wallet.money).collect();
@@ -77,7 +80,7 @@ fn main() {
     }
 
     let mut s = String::new();
-    let _ = writeln!(s, "=== {}시간 시뮬레이션 · 틱 {} · 마을 {}마리(생활 {} + 심판·상인·은행장) ===", hours, steps, ACTOR_COUNT, VILLAGER_COUNT);
+    let _ = writeln!(s, "=== {}시간 시뮬레이션 · 틱 {} (dt {}초) · 마을 {}마리(생활 {} + 심판·상인·은행장) ===", hours, steps, dt, ACTOR_COUNT, VILLAGER_COUNT);
 
     let cash: Vec<i64> = w.pets.iter().map(|p| p.wallet.money).collect();
     let liquid: Vec<i64> = w.pets.iter().map(|p| p.wallet.liquid()).collect();

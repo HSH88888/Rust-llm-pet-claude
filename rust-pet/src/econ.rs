@@ -964,7 +964,7 @@ pub fn pick_job(roll: f32, v: &Vaults) -> Job {
 
 /// 더 벌고 싶은 로봇이 스스로 공장·상점 알바에 나설지 — 생활비가 빠듯하거나
 /// 야망(활발·깐깐·먹보)이 큰 성격이 기운이 좋을 때.
-pub fn wants_side_job(money: i64, energy: f32, key: &str, roll: f32) -> bool {
+pub fn wants_side_job(money: i64, energy: f32, key: &str, roll: f32, dt: f32) -> bool {
     if energy < 0.4 {
         return false;
     }
@@ -981,7 +981,8 @@ pub fn wants_side_job(money: i64, energy: f32, key: &str, roll: f32) -> bool {
         _ => 0.25,
     };
     let thin = if money < START_MONEY / 2 { 1.0 } else { 0.0 };
-    roll < 0.012 * ambition + 0.02 * thin
+    // 초당 확률 — 틱 간격(dt)이 달라도 하루에 나서는 횟수가 같다(앱은 0.5초, 시뮬은 1초 틱).
+    roll < (0.012 * ambition + 0.02 * thin) * dt.min(6.0)
 }
 
 // ---------------------------------------------------------------- 협동조합 공장
@@ -1478,11 +1479,20 @@ mod tests {
 
     #[test]
     fn ambitious_robots_take_side_jobs_when_they_want_more() {
-        assert!(wants_side_job(3_000_000, 0.9, "lively", 0.001));
-        assert!(!wants_side_job(3_000_000, 0.2, "lively", 0.001), "기운이 없으면 안 나선다");
-        assert!(!wants_side_job(START_MONEY, 0.9, "sleepy", 0.5));
-        let thin = (0..1000).filter(|k| wants_side_job(200_000, 0.9, "caring", *k as f32 / 1000.0)).count();
-        let rich = (0..1000).filter(|k| wants_side_job(START_MONEY, 0.9, "caring", *k as f32 / 1000.0)).count();
+        assert!(wants_side_job(3_000_000, 0.9, "lively", 0.001, 1.0));
+        assert!(!wants_side_job(3_000_000, 0.2, "lively", 0.001, 1.0), "기운이 없으면 안 나선다");
+        assert!(!wants_side_job(START_MONEY, 0.9, "sleepy", 0.5, 1.0));
+        let thin = (0..1000).filter(|k| wants_side_job(200_000, 0.9, "caring", *k as f32 / 1000.0, 1.0)).count();
+        let rich = (0..1000).filter(|k| wants_side_job(START_MONEY, 0.9, "caring", *k as f32 / 1000.0, 1.0)).count();
+        // 틱 간격이 달라도 초당 확률은 같다 — 0.5초 틱 두 번 ≈ 1초 틱 한 번.
+        let per_sec = (0..1000).filter(|k| wants_side_job(200_000, 0.9, "caring", *k as f32 / 1000.0, 1.0)).count();
+        let twice = (0..1000)
+            .filter(|k| {
+                let r = *k as f32 / 1000.0;
+                wants_side_job(200_000, 0.9, "caring", r, 0.5) || wants_side_job(200_000, 0.9, "caring", 1.0 - r, 0.5)
+            })
+            .count();
+        assert!((per_sec as i32 - twice as i32).abs() <= 40, "{per_sec} {twice}");
         assert!(thin > rich, "{thin} {rich}");
     }
 

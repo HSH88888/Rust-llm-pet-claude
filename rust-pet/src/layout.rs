@@ -193,14 +193,14 @@ fn shell_walls(cx: f32, cz: f32, half_w: f32, half_d: f32, door: f32, angle: f32
     let (sa, ca) = angle.sin_cos();
     let (fx, fz) = (-sa, -ca); // 정면
     let (vx, vz) = (ca, -sa); // 정면의 오른쪽
-    // 옆벽 — 정면 방향으로 깊이 전체, 두께 t
+    // 옆벽 — 정면 방향으로 깊이 전체(+앞뒤 벽 두께만큼 겹쳐) 네 귀퉁이에 실금도 남기지 않는다.
     for s in [-1.0f32, 1.0] {
         out.push(Rect {
             cx: cx + s * (half_w + t * 0.5) * vx,
             cz: cz + s * (half_w + t * 0.5) * vz,
             angle,
             half_w: t * 0.5,
-            half_d,
+            half_d: half_d + t * 0.5,
         });
     }
     // 뒤벽

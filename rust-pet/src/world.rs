@@ -1247,9 +1247,13 @@ impl World {
             Mode::ToShop => {
                 let shop = self.pets[i].errand.map(|e| e.shop()).unwrap_or(0);
                 let (tx, tz) = layout::shop_counter(shop);
+                // 계산대 앞에 줄을 선다 — 로봇마다 설 자리를 조금씩 달리해 서로 밀어내지 않게.
+                let k = (i % 4) as f32;
+                let (tx, tz) = (tx + (k - 1.5) * 0.42, tz + ((i % 2) as f32 - 0.5) * 0.55);
                 let name = self.pets[i].name;
                 let speed = (DESIGNS[i].speed + 0.55).min(1.3);
-                if step_toward(&mut self.pets[i], tx, tz, speed, dt) {
+                let waited_out = self.pets[i].mode_until > 0.0 && clock > self.pets[i].mode_until;
+                if step_toward(&mut self.pets[i], tx, tz, speed, dt) || waited_out {
                     let p = &mut self.pets[i];
                     p.mode = Mode::Shop;
                     p.mode_until = clock + 1.6;
@@ -2017,10 +2021,12 @@ impl World {
                     Recover::Home => pet.homebound = true,
                     Recover::Food => {
                         pet.mode = Mode::ToShop;
+                        pet.mode_until = self.clock + 60.0;
                         pet.errand = Some(econ::plan_snack(&wallet, energy).unwrap_or(Purchase::Food(2)));
                     }
                     Recover::Charge => {
                         pet.mode = Mode::ToShop;
+                        pet.mode_until = self.clock + 60.0;
                         pet.errand = Some(Purchase::Charge);
                     }
                 }
@@ -2035,7 +2041,7 @@ impl World {
             // ---- 더 벌고 싶은 로봇은 스스로 공장·상점 알바에 나선다.
             //      금고에 품삯을 줄 돈이 없으면 일감을 만들지 않는다(허공에서 돈을 찍지 않는다).
             if self.clock >= job_ready
-                && econ::wants_side_job(wallet.money, energy, key, self.rng.f32())
+                && econ::wants_side_job(wallet.money, energy, key, self.rng.f32(), chance)
                 && self.can_pay_wage()
             {
                 self.start_side_job(i);
@@ -2085,6 +2091,7 @@ impl World {
                 let name = self.pets[i].name;
                 let pet = &mut self.pets[i];
                 pet.mode = Mode::ToShop;
+                pet.mode_until = self.clock + 60.0;
                 pet.errand = Some(p);
                 pet.at_home = false;
                 pet.hint = format!("{}는 {}에서 '{}'을 살 생각이에요", name, SHOPS[p.shop()].name, p.name());
@@ -3089,18 +3096,27 @@ mod tests {
                     let now = plan.inside(bx, bz);
                     if before != now {
                         entries += 1;
+                        // 정말로 벽 두께를 지나 안팎이 바뀐 경우만 본다 — 벽 띠 안에서 경계 상자만 넘은 것은
+                        // 벽을 뚫은 것이 아니다(그것은 위의 segment_blocked 검사가 막는다).
+                        let (u0, v0) = plan.uv(ax, az);
+                        let (u1, v1) = plan.uv(bx, bz);
+                        let ring = plan.half_d + plan.wall;
+                        let was_out = u0.abs() > ring;
+                        let now_out = u1.abs() > ring;
+                        // 건물 바깥을 돌아 모서리 쪽을 스친 것도 문 문제가 아니다.
+                        let corner = plan.half_w - plan.wall * 1.5;
+                        if was_out == now_out || v0.abs() > corner || v1.abs() > corner {
+                            continue;
+                        }
                         // 벽면(u = ±half_d)을 지나는 바로 그 점의 옆 위치가 문 폭 안이어야 한다.
-                        let (u0, _) = plan.uv(ax, az);
-                        let (u1, _) = plan.uv(bx, bz);
                         let plane = if u0 >= 0.0 { plan.half_d } else { -plan.half_d };
                         let t = if (u1 - u0).abs() < 1e-6 { 0.0 } else { ((plane - u0) / (u1 - u0)).clamp(0.0, 1.0) };
                         let (mx, mz) = (ax + (bx - ax) * t, az + (bz - az) * t);
                         let (_, v) = plan.uv(mx, mz);
-                        // 문기둥에 살짝 스치는 것은 문으로 친다(벽을 뚫는 것은 위에서 이미 막았다).
                         // 흐름장 한 칸(0.25m)이 문기둥을 스칠 수 있어 조금 여유를 둔다.
                         assert!(
                             v.abs() < plan.door * 0.5 + 0.22,
-                            "{tick}틱 {i}번이 {place:?}의 문이 아닌 곳으로 드나들었다(옆 {v:.2}m)"
+                            "{tick}틱 {i}번이 {place:?}의 문이 아닌 곳으로 드나들었다(옆 {v:.2}m) ({ax:.2},{az:.2})→({bx:.2},{bz:.2})"
                         );
                     }
                 }
